@@ -1,0 +1,120 @@
+services:
+  # MongoDB Database
+  mongodb:
+    image: mongo:7.0
+    container_name: ai_audit_mongodb
+    restart: unless-stopped
+    ports:
+      # Local administration only; production deployments should leave MongoDB unpublished.
+      - "${MONGODB_BIND_ADDRESS:-127.0.0.1}:27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: ai-audit-llm
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ ping: 1 }).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - ai_audit_net
+
+  # AI System Audit Engine (Python/FastAPI)
+  audit-engine:
+    build:
+      context: ./audit-engine
+      dockerfile: Dockerfile
+    container_name: ai_audit_engine
+    restart: unless-stopped
+    # Not published on the host: only the backend (which enforces login) talks to the engine.
+    expose:
+      - "8000"
+    environment:
+      ENGINE_HOST: "0.0.0.0"
+      ENGINE_PORT: "8000"
+      MONGODB_URI: mongodb://mongodb:27017/ai-audit-llm
+      MONGODB_DB: ai-audit-llm
+      LLM_SERVICE_URL: http://backend:5000
+      AUDIT_API_KEY: ${AUDIT_API_KEY:?Set the same high-entropy AUDIT_API_KEY for engine and backend}
+      ENGINE_SERVICE_TOKEN: ${ENGINE_SERVICE_TOKEN:?Set the same high-entropy ENGINE_SERVICE_TOKEN for engine and backend}
+      AUDIT_STARTUP_MODE: "${AUDIT_STARTUP_MODE:-preserve}"
+      AUDIT_STARTUP_BACKFILL_DEFAULT_ORGANIZATION: "${AUDIT_STARTUP_BACKFILL_DEFAULT_ORGANIZATION:-false}"
+      AUDIT_STARTUP_RECOVER_INTERRUPTED: "${AUDIT_STARTUP_RECOVER_INTERRUPTED:-false}"
+      AUDIT_STARTUP_ENFORCE_RETENTION: "${AUDIT_STARTUP_ENFORCE_RETENTION:-false}"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    volumes:
+      # Encryption key and uploaded artifacts remain on durable local storage.
+      - engine_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - ai_audit_net
+
+  # Express.js Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ai_audit_llm_backend
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      PORT: 5000
+      HOST: "0.0.0.0"
+      MONGODB_URI: mongodb://mongodb:27017/ai-audit-llm
+      MONGODB_DB: ai-audit-llm
+      AUDIT_ENGINE_URL: http://audit-engine:8000
+      AUDIT_API_KEY: ${AUDIT_API_KEY:?Set the same high-entropy AUDIT_API_KEY for engine and backend}
+      ENGINE_SERVICE_TOKEN: ${ENGINE_SERVICE_TOKEN:?Set the same high-entropy ENGINE_SERVICE_TOKEN for engine and backend}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in your environment or .env file}
+      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:?Set AUTH_TOKEN_SECRET in your environment or .env file}
+      AUDIT_ADMIN_PASSWORD: ${AUDIT_ADMIN_PASSWORD:?Set AUDIT_ADMIN_PASSWORD in your environment or .env file}
+      NODE_ENV: production
+    volumes:
+      # Legacy users are migrated without baking password hashes into an image.
+      - ./backend/data:/app/data:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      audit-engine:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health', { signal: AbortSignal.timeout(3000) }).then(async (response) => { const body = await response.json(); if (!response.ok || body.data?.database?.status !== 'connected' || body.data?.engine?.status !== 'online') process.exit(1); process.exit(0); }).catch(() => process.exit(1));"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks:
+      - ai_audit_net
+
+  # React Frontend (Nginx)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ai_audit_llm_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - ai_audit_net
+
+networks:
+  ai_audit_net:
+    driver: bridge
+
+volumes:
+  mongodb_data:
+  engine_data:
+    driver: local

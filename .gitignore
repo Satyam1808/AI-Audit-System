@@ -1,0 +1,39 @@
+# ── Dependencies ──────────────────────────────────────────────
+node_modules/
+
+# ── Python ────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# ── Build output ──────────────────────────────────────────────
+frontend/build/
+dist/
+build/
+
+# ── Runtime logs & local state ────────────────────────────────
+*.log
+_*.log
+*.err.log
+.audit-review-tmp/
+
+# ── Audit engine data (findings, evidence, encryption key) ────
+audit-engine/data/
+audit-engine/tests/_practice_models/
+backend/data/
+
+# ── Environment & secrets ─────────────────────────────────────
+.env
+.env.local
+backend/.env
+!/backend/.env.example
+
+# ── OS / editor ───────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

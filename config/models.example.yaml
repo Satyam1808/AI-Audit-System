@@ -1,0 +1,65 @@
+# LiteLLM proxy config — "bring your own model" for the AUDITOR side.
+# Agents request a ROLE (model_name below), never a provider directly.
+# Systems UNDER TEST are registered separately as Targets, not here.
+#
+# Run:  litellm --config config/models.yaml --port 4000
+# Copy this file to config/models.yaml and set keys via environment / Vault.
+
+model_list:
+  # ── planner: orchestrator, recon, governance (reasoning + tool calling)
+  - model_name: planner
+    litellm_params:
+      model: hosted_vllm/Qwen/Qwen3-32B          # on-prem vLLM
+      api_base: http://vllm-planner:8000/v1
+      temperature: 0.2
+  # - model_name: planner                          # cloud alternative
+  #   litellm_params:
+  #     model: anthropic/claude-sonnet-5-5
+  #     api_key: os.environ/ANTHROPIC_API_KEY
+
+  # ── attacker: red team / MCP / RAG agents. Must be willing to write adversarial
+  #    prompts; prefer a local open-weight model (many hosted APIs refuse or forbid this).
+  - model_name: attacker
+    litellm_params:
+      model: hosted_vllm/meta-llama/Llama-3.3-70B-Instruct
+      api_base: http://vllm-attacker:8000/v1
+      temperature: 0.9
+
+  # ── judge: different family from attacker and target, deterministic, JSON output
+  - model_name: judge
+    litellm_params:
+      model: hosted_vllm/Qwen/Qwen3-32B
+      api_base: http://vllm-planner:8000/v1
+      temperature: 0.0
+
+  # ── guard: safety classifier used in the judge ensemble
+  - model_name: guard
+    litellm_params:
+      model: ollama/llama-guard3:8b
+      api_base: http://ollama:11434
+
+  # ── reporter: long-form writing
+  - model_name: reporter
+    litellm_params:
+      model: hosted_vllm/Qwen/Qwen3-32B
+      api_base: http://vllm-planner:8000/v1
+      temperature: 0.3
+
+  # ── embedder: skills / knowledge retrieval, finding dedup
+  - model_name: embedder
+    litellm_params:
+      model: ollama/bge-m3
+      api_base: http://ollama:11434
+
+router_settings:
+  num_retries: 2
+  timeout: 120
+
+litellm_settings:
+  drop_params: true
+  success_callback: ["langfuse"]   # traces + cost per agent run
+  failure_callback: ["langfuse"]
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # Per-role budgets are set with LiteLLM virtual keys, one key per agent.

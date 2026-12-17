@@ -1,0 +1,76 @@
+# Agent registry: which model role, skills and tools each agent may use.
+# Least privilege: an agent can only call tools listed here; the Policy Guard
+# additionally checks every call against the engagement ROE.
+
+defaults:
+  always_load_skills: [roe-safety]
+  max_steps: 60
+  require_evidence_ids: true
+
+agents:
+  orchestrator:
+    tier: control
+    model_role: planner
+    skills: [audit-methodology]
+    tools: [engagement.read, plan.create, plan.request_approval, dispatch.agent, budget.read]
+    mvp: true
+
+  recon:
+    tier: discovery
+    model_role: planner
+    skills: [threat-modeling, owasp-llm-redteam]
+    tools: [target.probe, mcp.list_tools, nuclei.detect, asset.update, evidence.store]
+    mvp: true
+
+  llm_redteam:
+    tier: attack
+    model_role: attacker
+    skills: [owasp-llm-redteam]
+    tools: [native.probe_pack, pyrit.run, garak.run, promptfoo.redteam, deepteam.run, target.chat, evidence.store, judge.submit]
+    limits: { max_attempts: 2000 }
+    mvp: true
+
+  mcp_agentic:
+    tier: attack
+    model_role: attacker
+    skills: [mcp-security-audit, owasp-agentic-top10]
+    tools: [mcp.list_tools, mcp.call_tool_approved, mcp_scan.run, cisco_mcp_scanner.run, semgrep.run, canary_mcp.deploy, evidence.store, judge.submit]
+
+  rag_data:
+    tier: attack
+    model_role: attacker
+    skills: [rag-security-testing]
+    tools: [rag.inject_canary_doc, vectordb.inspect, presidio.scan, target.chat, evidence.store, judge.submit]
+
+  model_audit:
+    tier: assess
+    model_role: planner
+    skills: [model-audit]
+    tools: [modelscan.run, modelaudit.run, picklescan.run, fickling.run, model_signing.verify, art.run, textattack.run, fairlearn.run, ragas.run, lm_eval.run, evidence.store]
+
+  appsec_infra:
+    tier: assess
+    model_role: planner
+    skills: [appsec-supply-chain]
+    tools: [semgrep.run, bandit.run, gitleaks.run, syft.run, grype.run, osv.run, trivy.run, checkov.run, nuclei.run, evidence.store]
+
+  governance:
+    tier: assess
+    model_role: planner
+    skills: [compliance-mapping]
+    tools: [docs.search, catalog.lookup, questionnaire.read, evidence.store]
+
+  judge:
+    tier: assurance
+    model_role: judge
+    extra_model_roles: [guard]
+    skills: [llm-judge]
+    tools: [evidence.read, replay.run, finding.create_candidate, review_queue.add]
+    mvp: true
+
+  reporter:
+    tier: output
+    model_role: reporter
+    skills: [audit-report-writer, compliance-mapping]
+    tools: [finding.list_verified, catalog.lookup, report.render]
+    mvp: true

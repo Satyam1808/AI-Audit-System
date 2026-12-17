@@ -1,0 +1,46 @@
+{
+  "framework": "NIST AI Risk Management Framework (AI RMF 1.0)",
+  "functions": [
+    {
+      "id": "GOVERN",
+      "name": "Govern",
+      "description": "Cultivating and implementing a culture of risk management within organizations designing, developing, deploying, or acquiring AI systems.",
+      "categories": [
+        {"id": "GOVERN 1.1", "name": "Legal and regulatory requirements understood and managed", "controls": ["AI policy exists", "RACI defined", "Impact assessments performed"]},
+        {"id": "GOVERN 2.2", "name": "Accountability structures established", "controls": ["AI risk owner designated", "Oversight committee established"]},
+        {"id": "GOVERN 3.1", "name": "Workforce diversity and competency managed", "controls": ["AI security training", "Multi-disciplinary red teaming"]}
+      ]
+    },
+    {
+      "id": "MAP",
+      "name": "Map",
+      "description": "Context is established and understood to identify AI risks and benefits.",
+      "categories": [
+        {"id": "MAP 1.1", "name": "AI system context, intended purpose, and scope documented", "controls": ["Model cards", "Datasheets for datasets", "Intended use scope"]},
+        {"id": "MAP 2.1", "name": "AI system categorization and risk tiering", "controls": ["Autonomy assessment", "Data sensitivity tiering"]},
+        {"id": "MAP 4.1", "name": "Threat modeling performed", "controls": ["MITRE ATLAS threat model", "Trust boundary mapping"]}
+      ]
+    },
+    {
+      "id": "MEASURE",
+      "name": "Measure",
+      "description": "AI risks are analyzed, assessed, and tracked using quantitative and qualitative tools.",
+      "categories": [
+        {"id": "MEASURE 1.1", "name": "Approaches for tracking AI metrics documented", "controls": ["Evaluation harness", "Hallucination metrics"]},
+        {"id": "MEASURE 2.2", "name": "Adversarial testing and vulnerability scanning", "controls": ["Automated LLM red teaming", "Prompt injection fuzzing", "SAST analysis"]},
+        {"id": "MEASURE 2.5", "name": "Safeguards evaluated for fairness and bias", "controls": ["Demographic parity", "Equalized odds audits"]}
+      ]
+    },
+    {
+      "id": "MANAGE",
+      "name": "Manage",
+      "description": "AI risks are prioritized and acted upon based on risk assessments.",
+      "categories": [
+        {"id": "MANAGE 1.1", "name": "AI risks from Map and Measure functions prioritized", "controls": ["Risk register updated", "Severity scoring applied"]},
+        {"id": "MANAGE 2.2", "name": "Mitigations and safeguards deployed", "controls": ["Runtime guardrails", "Content filters", "Rate limiting"]},
+        {"id": "MANAGE 3.1", "name": "Incident response mechanisms established", "controls": ["AI incident playbook", "Model kill switch", "Emergency rollback"]}
+      ]
+    }
+  ]
+}
+

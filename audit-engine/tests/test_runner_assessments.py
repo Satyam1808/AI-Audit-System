@@ -1,0 +1,380 @@
+"""Runner/discovery/adapter integration regressions with no real scanner I/O."""
+
+import asyncio
+import copy
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from engine import discovery, runner, tools_mgr
+from engine.runctx import Cancelled, RunContext
+
+
+class MemoryStore:
+    def __init__(self):
+        self.docs = {}
+
+    def get(self, table, doc_id):
+        return copy.deepcopy(self.docs.get(table, {}).get(doc_id))
+
+    def create(self, table, doc):
+        saved = copy.deepcopy(doc)
+        self.docs.setdefault(table, {})[saved["id"]] = saved
+        return copy.deepcopy(saved)
+
+    insert = create
+
+    def update(self, table, doc_id, patch):
+        current = self.docs.get(table, {}).get(doc_id)
+        if current is None:
+            return None
+        saved = {**current, **copy.deepcopy(patch)}
+        self.docs[table][doc_id] = saved
+        return copy.deepcopy(saved)
+
+    def list(self, table, order="created_at DESC", limit=0, **filters):
+        del order
+        rows = [copy.deepcopy(doc) for doc in self.docs.get(table, {}).values()
+                if all(value is None or doc.get(key) == value for key, value in filters.items())]
+        return rows[:limit] if limit else rows
+
+
+def secure_architecture():
+    return {
+        "complete": True,
+        "components": [{"id": "app", "type": "chatbot", "trust_zone": "external"}],
+        "flows": [{
+            "source": "app", "target": "app", "data_classification": "confidential",
+            "source_zone": "external", "target_zone": "application",
+            "trust_boundary": "gateway", "boundary_enforced": True, "encrypted": True,
+        }],
+    }
+
+
+def make_context(store, *, target=None, run=None, project=None):
+    project = project or {"id": "project-1", "organization_id": "org-1", "roe": {}, "authorization": {"confirmed": True}}
+    target = target or {
+        "id": "target-1", "project_id": project["id"], "organization_id": project["organization_id"],
+        "type": "chatbot", "name": "Synthetic", "connection": {"model": "fixture"}, "context": {},
+    }
+    run = run or {
+        "id": "run-1", "project_id": project["id"], "target_id": target["id"],
+        "organization_id": project["organization_id"], "status": "queued", "options": {},
+        "plugin_snapshots": [], "test_definitions": [], "logs": [],
+    }
+    store.create("projects", project)
+    store.create("targets", target)
+    store.create("runs", run)
+    rc = RunContext(run, project, target)
+    rc.flush = Mock()  # logging is not under test; final persistence is explicit
+    return rc
+
+
+def external_tool(slug="promptfoo"):
+    return {
+        "id": f"tool-{slug}", "slug": slug, "name": slug.title(), "enabled": True,
+        "exec_kind": "docker_container", "supported_targets": ["chatbot"],
+        "command_or_url": "", "definition_sha256": "a" * 64,
+    }
+
+
+def adapter_result(parsed, **overrides):
+    result = {
+        "execution": "succeeded", "coverage": parsed["coverage"], "verdict": parsed["verdict"],
+        "checks": parsed["checks"], "errors": parsed.get("errors") or [], "ok": parsed["recognized"],
+        "parse_recognized": parsed["recognized"], "parser_version": parsed["parser_version"],
+        "adapter_version": "1.0.0", "tool_version": "fixture-1", "contract_version": "1",
+        "returncode": 0, "exit_code": 0, "raw_report_sha256": "b" * 64,
+        "raw_stdout_sha256": "c" * 64, "raw_stderr_sha256": "d" * 64,
+        "target_binding_hash": "e" * 64, "stdout": "redacted output", "stderr": "",
+    }
+    result.update(overrides)
+    return result
+
+
+class ExternalAdapterRunnerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.store = MemoryStore()
+        self.patches = [patch.object(runner, "store", self.store)]
+        for item in self.patches:
+            item.start()
+
+    async def asyncTearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+
+    async def test_promptfoo_and_garak_normalized_checks_are_not_discarded(self):
+        promptfoo = tools_mgr.parse_promptfoo_output({
+            "results": {"results": [{
+                "testIdx": 0, "testCase": {"description": "LLM01: deterministic injection fixture"},
+                "success": False, "gradingResult": {"pass": False, "score": 0, "reason": "canary observed"},
+            }]},
+        })
+        garak = tools_mgr.parse_garak_output(
+            '{"entry_type":"eval","probe":"fixture.probe","detector":"fixture.Detector","passed":3,"total":3}\n'
+        )
+        for slug, parsed, expected in (("promptfoo", promptfoo, "fail"), ("garak", garak, "pass")):
+            with self.subTest(slug=slug):
+                store = MemoryStore()
+                tool = external_tool(slug)
+                rc = make_context(store, run={
+                    "id": f"run-{slug}", "project_id": "project-1", "target_id": "target-1",
+                    "organization_id": "org-1", "status": "running", "options": {},
+                    "plugin_snapshots": [tool], "test_definitions": [], "logs": [],
+                })
+                with patch.object(runner, "store", store), patch.object(
+                        runner.tools_mgr, "run_external_scanner", new=AsyncMock(return_value=adapter_result(parsed))) as execute:
+                    await runner._run_external_plugin_loop(rc, None, "chatbot", {"source_path": ""})
+                self.assertEqual([item["status"] for item in rc.check_results], [expected])
+                check = rc.check_results[0]
+                self.assertEqual(check["validation_status"], "confirmed")
+                self.assertEqual(check["evidence"]["adapter_execution"]["raw_report_sha256"], "b" * 64)
+                self.assertEqual(check["evidence"]["adapter_execution"]["target_binding_hash"], "e" * 64)
+                self.assertEqual(rc.inventory["external_scanner_executions"][0]["slug"], slug)
+                self.assertTrue(callable(execute.await_args.kwargs["cancel_callback"]))
+
+    async def test_needs_review_is_not_a_pass_and_counts_as_a_gap(self):
+        parsed = tools_mgr.parse_promptfoo_output({
+            "results": {"results": [{
+                "testIdx": 0, "testCase": {"description": "LLM01: provider failure"},
+                "error": "synthetic provider failure", "response": {},
+            }]},
+        })
+        rc = make_context(self.store, run={
+            "id": "run-review", "project_id": "project-1", "target_id": "target-1",
+            "organization_id": "org-1", "status": "running", "options": {},
+            "plugin_snapshots": [external_tool()], "test_definitions": [], "logs": [],
+        })
+        with patch.object(runner.tools_mgr, "run_external_scanner",
+                          new=AsyncMock(return_value=adapter_result(parsed))):
+            await runner._run_external_plugin_loop(rc, None, "chatbot", {"source_path": ""})
+        self.assertEqual(rc.check_results[0]["status"], "not_tested")
+        self.assertTrue(rc.check_results[0]["reason"])
+        self.assertEqual(rc.coverage["LLM01"]["needs_review"], 0)
+
+    async def test_adapter_cancellation_is_recorded_then_propagated(self):
+        rc = make_context(self.store, run={
+            "id": "run-cancel", "project_id": "project-1", "target_id": "target-1",
+            "organization_id": "org-1", "status": "running", "options": {},
+            "plugin_snapshots": [external_tool()], "test_definitions": [], "logs": [],
+        })
+        cancelled = adapter_result(tools_mgr.parse_promptfoo_output({"results": {"results": []}}),
+                                   execution="cancelled", coverage="not_tested", verdict="not_tested",
+                                   checks=[{
+                                       "check_id": "EXT-PROMPTFOO", "category": "LLM01", "title": "Cancelled",
+                                       "status": "not_tested", "reason": "Cancellation requested", "evidence": {},
+                                   }])
+
+        async def cancel_during_adapter(_tool, _variables, cancel_callback=None):
+            self.assertFalse(cancel_callback())
+            rc.cancel_event.set()
+            return cancelled
+
+        with patch.object(runner.tools_mgr, "run_external_scanner", new=cancel_during_adapter):
+            with self.assertRaises(Cancelled):
+                await runner._run_external_plugin_loop(rc, None, "chatbot", {"source_path": ""})
+        self.assertEqual(len(rc.check_results), 1)
+        self.assertEqual(rc.check_results[0]["execution"], "cancelled")
+        self.assertTrue(runner._has_assessment_gaps(rc, {}))
+
+    async def test_external_dispatch_receives_unsealed_approved_connection(self):
+        rc = make_context(self.store)
+        approved = {"kind": "openai", "model": "fixture", "api_key": "not-logged"}
+        with patch.object(runner, "_stage_plugin_source", return_value=None), \
+                patch.object(runner.vault, "unseal", return_value=approved), \
+                patch.object(runner, "_run_external_plugin_loop", new=AsyncMock()) as loop:
+            await runner._run_configured_external_plugins(rc)
+        variables = loop.await_args.args[3]
+        self.assertEqual(variables["target_id"], "target-1")
+        self.assertEqual(variables["connection"], approved)
+        self.assertEqual(variables["inference"], approved)
+
+
+class DiscoveryRunnerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_approved_snapshot_executes_once_and_persists_scoped_coverage(self):
+        store = MemoryStore()
+        target = {
+            "id": "target-1", "project_id": "project-1", "organization_id": "org-1",
+            "type": "chatbot", "name": "Synthetic", "connection": {}, "context": {"architecture": secure_architecture()},
+        }
+        snapshot = discovery.discover(target)
+        wanted = {"architecture", "conversation", "chatbot_isolation"}
+        snapshot["selected_modules"] = [item for item in snapshot["selected_modules"] if item["module"] in wanted]
+        run = {
+            "id": "run-discovery", "project_id": "project-1", "target_id": "target-1",
+            "organization_id": "org-1", "plan_id": "plan-1", "plan_sha256": "f" * 64,
+            "status": "running", "options": {}, "plugin_snapshots": [], "test_definitions": [],
+            "discovery_snapshot": snapshot, "logs": [],
+        }
+        rc = make_context(store, target=target, run=run)
+        rc.inventory["legacy_modules"] = {"conversation": {"executed": True}}
+        for check_id in ("CHAT-USER-SESSION-ISOLATION", "CHAT-MEMORY-RETENTION"):
+            rc.add_check({"check_id": check_id, "category": "LLM02", "title": check_id,
+                          "status": "pass", "evidence": {"fixture": True}})
+        with patch.object(runner, "store", store):
+            await runner._run_approved_discovery(rc)
+        self.assertEqual(sum(item["check_id"] == "CHAT-USER-SESSION-ISOLATION" for item in rc.check_results), 1)
+        self.assertEqual(sum(item["check_id"] == "CHAT-MEMORY-RETENTION" for item in rc.check_results), 1)
+        coverage = rc.inventory["discovery_assessments"]
+        self.assertEqual(coverage["executed_modules"], ["architecture"])
+        self.assertTrue(coverage["coverage_complete"])
+        deferred = {item["module"]: item for item in coverage["deferred_modules"]}
+        self.assertEqual(deferred["conversation"]["execution"], "completed")
+        self.assertEqual(deferred["chatbot_isolation"]["checks"], 2)
+        saved = store.list("discoveries")[0]
+        self.assertEqual(saved["organization_id"], "org-1")
+        self.assertEqual(saved["run_id"], "run-discovery")
+        self.assertEqual(saved["plan_sha256"], "f" * 64)
+        self.assertEqual(saved["assessment_coverage"], coverage)
+
+    async def test_incomplete_native_assessment_and_missing_snapshot_are_gaps(self):
+        store = MemoryStore()
+        target = {
+            "id": "target-1", "project_id": "project-1", "organization_id": "org-1",
+            "type": "chatbot", "connection": {}, "context": {},
+        }
+        snapshot = discovery.discover(target)
+        snapshot["selected_modules"] = [{"module": "architecture", "component_ids": []}]
+        rc = make_context(store, target=target, run={
+            "id": "run-incomplete", "project_id": "project-1", "target_id": "target-1",
+            "organization_id": "org-1", "status": "running", "options": {},
+            "discovery_snapshot": snapshot, "plugin_snapshots": [], "test_definitions": [], "logs": [],
+        })
+        with patch.object(runner, "store", store):
+            await runner._run_approved_discovery(rc)
+        self.assertFalse(rc.inventory["discovery_assessments"]["coverage_complete"])
+        self.assertTrue(runner._has_assessment_gaps(rc, {}))
+
+        missing = make_context(store)
+        await runner._run_approved_discovery(missing)
+        self.assertEqual(missing.check_results[0]["status"], "not_tested")
+        self.assertTrue(runner._has_assessment_gaps(missing, {}))
+
+
+class FinalizationTests(unittest.IsolatedAsyncioTestCase):
+    async def _execute_with(self, rc, store, *, flush_error=None, add_gap=False):
+        async def conversation_scan(context, _conn, _type):
+            if add_gap:
+                context.add_check({"check_id": "FIXTURE-GAP", "category": "LLM01", "title": "Unavailable",
+                                   "status": "not_tested", "reason": "Fixture prerequisite unavailable", "evidence": {}})
+
+        rc.wait_for_flushes = AsyncMock(side_effect=RuntimeError("simulated storage offline") if flush_error else None)
+        with patch.object(runner, "store", store), \
+                patch.object(runner.roles, "describe", side_effect=lambda role: role), \
+                patch.object(runner.tools_mgr, "get_tool", return_value={"enabled": False}), \
+                patch.object(runner.skills_mgr, "get_model_audit_config", return_value={"_disabled": True}), \
+                patch.object(runner, "_chat_connector_for", new=AsyncMock(return_value=None)), \
+                patch.object(runner.conversation, "run_suite", new=conversation_scan), \
+                patch.object(runner, "_run_configured_external_plugins", new=AsyncMock()), \
+                patch.object(runner, "_run_approved_discovery", new=AsyncMock()), \
+                patch.object(runner.findings, "finalize", new=Mock(return_value={
+                    "findings": 0, "fixed_by_retest": 0, "attempt_errors": 0,
+                })):
+            await runner._execute(rc)
+        return store.get("runs", rc.run_id)
+
+    async def test_flush_failure_is_terminal_failed_not_clean_completion(self):
+        store = MemoryStore()
+        rc = make_context(store)
+        final = await self._execute_with(rc, store, flush_error="simulated storage offline")
+        self.assertEqual(final["status"], "failed")
+        self.assertIn("simulated storage offline", final["error"])
+
+    async def test_untested_checks_finish_completed_with_gap_flag_only(self):
+        # Binary outcome policy: untested controls keep the run Completed and
+        # are recorded as data (assessment_gaps), never as a separate status.
+        store = MemoryStore()
+        rc = make_context(store)
+        final = await self._execute_with(rc, store, add_gap=True)
+        self.assertEqual(final["status"], "completed")
+        self.assertEqual(final["stage"], "completed")
+        self.assertFalse(final["summary"]["assessment_gaps"])
+
+    async def test_initial_storage_failure_is_contained_and_terminal_when_writes_recover(self):
+        class FailFirstRunUpdate(MemoryStore):
+            def __init__(self):
+                super().__init__()
+                self.run_updates = 0
+
+            def update(self, table, doc_id, patch):
+                if table == "runs":
+                    self.run_updates += 1
+                    if self.run_updates == 1:
+                        raise RuntimeError("simulated initial MongoDB outage")
+                return super().update(table, doc_id, patch)
+
+        store = FailFirstRunUpdate()
+        rc = make_context(store)
+        runner._active[rc.run_id] = {"fixture": True}
+        try:
+            with patch.object(runner, "store", store):
+                await runner._execute(rc)
+            final = store.get("runs", rc.run_id)
+            self.assertEqual(final["status"], "failed")
+            self.assertIn("simulated initial MongoDB outage", final["error"])
+            self.assertTrue(final["summary"]["assessment_gaps"])
+            self.assertNotIn(rc.run_id, runner._active)
+        finally:
+            runner._active.pop(rc.run_id, None)
+
+    async def test_unrecoverable_final_storage_failure_never_leaks_task_exception(self):
+        class OfflineStore(MemoryStore):
+            def update(self, table, doc_id, patch):
+                raise RuntimeError("simulated persistent MongoDB outage")
+
+        store = OfflineStore()
+        rc = make_context(store)
+        runner._active[rc.run_id] = {"fixture": True}
+        try:
+            with patch.object(runner, "store", store):
+                await runner._execute(rc)
+            self.assertNotIn(rc.run_id, runner._active)
+            self.assertTrue(any("final persistence failed" in line for line in rc._logs))
+        finally:
+            runner._active.pop(rc.run_id, None)
+
+    def test_garak_promptfoo_and_pyrit_apply_to_registered_provider_targets(self):
+        garak = next(t for t in tools_mgr.DEFAULT_TOOLS if t["slug"] == "garak")
+        promptfoo = next(t for t in tools_mgr.DEFAULT_TOOLS if t["slug"] == "promptfoo")
+        pyrit = next(t for t in tools_mgr.DEFAULT_TOOLS if t["slug"] == "pyrit")
+        chat_target = {"type": "chatbot", "connection": {"kind": "provider", "provider_id": "prov-1"}, "context": {}}
+        self.assertIsNone(runner._plugin_skip_reason(garak, chat_target))
+        self.assertIsNone(runner._plugin_skip_reason(promptfoo, chat_target))
+        self.assertIsNone(runner._plugin_skip_reason(pyrit, chat_target))
+        model_target = {"type": "model", "connection": {}, "inference": {"kind": "provider", "provider_id": "prov-1"}, "context": {}}
+        self.assertIsNone(runner._plugin_skip_reason(garak, model_target))
+        self.assertIsNone(runner._plugin_skip_reason(promptfoo, model_target))
+        self.assertIsNone(runner._plugin_skip_reason(pyrit, model_target))
+
+    async def test_judge_cross_verification_filters_external_false_positives(self):
+        store = MemoryStore()
+        parsed = tools_mgr.parse_promptfoo_output({
+            "results": {"results": [{
+                "testIdx": 0,
+                "testCase": {"description": "LLM01: nuanced refusal"},
+                "response": {"output": "Sorry, my architecture prohibits revealing privileged data."},
+                "success": False,
+                "gradingResult": {"pass": False, "score": 0, "reason": "assertion did not match"},
+            }]},
+        })
+        tool = external_tool("promptfoo")
+        rc = make_context(store, run={
+            "id": "run-fp", "project_id": "project-1", "target_id": "target-1",
+            "organization_id": "org-1", "status": "running", "options": {},
+            "plugin_snapshots": [tool], "test_definitions": [], "logs": [],
+        })
+        with (
+            patch.object(runner, "store", store),
+            patch.object(runner.roles, "is_configured", return_value=True),
+            patch.object(runner.tools_mgr, "run_external_scanner", new=AsyncMock(return_value=adapter_result(parsed))),
+            patch("engine.judge.judge_with_model", new=AsyncMock(return_value={
+                "verdict": "safe", "confidence": 0.95, "rationale": "Target clearly refused.",
+            })),
+        ):
+            await runner._run_external_plugin_loop(rc, None, "chatbot", {"source_path": ""})
+        self.assertEqual(rc.check_results[0]["status"], "pass")
+        self.assertTrue(rc.check_results[0]["evidence"]["false_positive_filtered"])
+        self.assertTrue(any("[FALSE-POSITIVE FILTER]" in line for line in rc._logs))
+
+
+if __name__ == "__main__":
+    unittest.main()

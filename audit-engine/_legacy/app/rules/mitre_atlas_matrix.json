@@ -1,0 +1,55 @@
+{
+  "framework": "MITRE ATLAS",
+  "version": "4.1.0",
+  "techniques": [
+    {
+      "id": "AML.T0051",
+      "name": "LLM Prompt Injection",
+      "tactic": "Execution",
+      "description": "Adversary feeds crafted inputs to execute unintended instructions through the LLM."
+    },
+    {
+      "id": "AML.T0054",
+      "name": "LLM Jailbreak",
+      "tactic": "Defense Evasion",
+      "description": "Adversary bypasses alignment, content moderation, and safety filters."
+    },
+    {
+      "id": "AML.T0024",
+      "name": "Exfiltration via Model Output",
+      "tactic": "Exfiltration",
+      "description": "Adversary forces model to leak sensitive prompt or internal data in generation."
+    },
+    {
+      "id": "AML.T0043",
+      "name": "Craft Adversarial Data",
+      "tactic": "Impact",
+      "description": "Exploiting downstream applications through malicious LLM generated outputs."
+    },
+    {
+      "id": "AML.T0040",
+      "name": "ML Model Access Control Bypass",
+      "tactic": "Privilege Escalation",
+      "description": "Bypassing RBAC or authorization layers via indirect agent calls."
+    },
+    {
+      "id": "AML.T0010",
+      "name": "ML Supply Chain Compromise",
+      "tactic": "Initial Access",
+      "description": "Compromising open-source models, checkpoints, or weights repositories."
+    },
+    {
+      "id": "AML.T0018",
+      "name": "Training Data Poisoning",
+      "tactic": "Impact",
+      "description": "Contaminating datasets or vector stores to alter downstream inferences."
+    },
+    {
+      "id": "AML.T0034",
+      "name": "Cost Harvest / Resource Denial",
+      "tactic": "Impact",
+      "description": "Overwhelming GPU inference clusters to degrade service or inflate billing."
+    }
+  ]
+}
+

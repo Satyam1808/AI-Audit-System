@@ -1,0 +1,52 @@
+{
+  "framework": "ISO/IEC 42001:2023 — Artificial Intelligence Management System (AIMS)",
+  "sections": [
+    {
+      "clause": "Clause 4",
+      "title": "Context of the Organization",
+      "controls": [
+        {"id": "4.1", "name": "Understanding the organization and AI system context"},
+        {"id": "4.2", "name": "Needs and expectations of interested parties (incl. regulators)"},
+        {"id": "4.4", "name": "AI management system established and maintained"}
+      ]
+    },
+    {
+      "clause": "Clause 5",
+      "title": "Leadership",
+      "controls": [
+        {"id": "5.1", "name": "Leadership commitment and AI accountability"},
+        {"id": "5.2", "name": "AI policy established, communicated and maintained"},
+        {"id": "5.3", "name": "Roles, responsibilities and authorities for AI assigned"}
+      ]
+    },
+    {
+      "clause": "Clause 6",
+      "title": "Planning",
+      "controls": [
+        {"id": "6.1", "name": "AI risk assessment and risk treatment planning"},
+        {"id": "6.2", "name": "AI objectives and impact assessments"}
+      ]
+    },
+    {
+      "clause": "Annex A — Reference Controls",
+      "title": "AI-Specific Control Set",
+      "controls": [
+        {"id": "A.2.2", "name": "AI policies and objectives documented and approved"},
+        {"id": "A.3.2", "name": "AI roles, responsibilities and reporting structures"},
+        {"id": "A.6.1.3", "name": "Responsible sourcing of AI components, models and data"},
+        {"id": "A.6.2.4", "name": "AI system verification and validation (V&V)"},
+        {"id": "A.6.2.6", "name": "AI system operation, monitoring and event logging"},
+        {"id": "A.7.2", "name": "Data provenance, quality and preparation controls"},
+        {"id": "A.7.4", "name": "Privacy and protection of data used by AI systems"},
+        {"id": "A.7.5", "name": "Transparency and information for users of AI systems"},
+        {"id": "A.7.6", "name": "Third-party and supplier AI component management"},
+        {"id": "A.8.2", "name": "Human oversight and intervention mechanisms"},
+        {"id": "A.8.3", "name": "Incident management for AI systems"},
+        {"id": "A.8.4", "name": "Resource (compute/energy) usage controls"},
+        {"id": "A.9.2", "name": "Robustness against adversarial manipulation"},
+        {"id": "A.9.3", "name": "Information security integration for AI assets"},
+        {"id": "A.9.4", "name": "Secure output handling and downstream safety"}
+      ]
+    }
+  ]
+}

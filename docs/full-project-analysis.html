@@ -1,0 +1,615 @@
+<title>Audit Platform Analysis</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: single-column report, 1060px measure, mono eyebrows, severity-coded finding cards.
+   Palette: paper-neutral ground with a teal audit accent; severity hues are semantic and
+   independent of the accent. Type: IBM Plex Sans (text) + IBM Plex Mono (labels, paths, data). */
+:root {
+  --bg: #f5f7f6;
+  --fg: #17201d;
+  --muted: #57645e;
+  --accent: #0d6f60;
+  --accent-ink: #0a584c;
+  --accent-soft: rgba(13, 111, 96, 0.08);
+  --surface: #ffffff;
+  --surface-2: #eef1f0;
+  --line: #dbe2de;
+  --crit: #b3261e;
+  --crit-bg: #fae8e6;
+  --high: #bf5b04;
+  --high-bg: #fbeee2;
+  --med: #8f6b00;
+  --med-bg: #f8f2da;
+  --low: #2f5da8;
+  --low-bg: #e8eef8;
+  --ok: #1e7a45;
+  --ok-bg: #e6f2ea;
+  --font-sans: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1412;
+    --fg: #e6ebe8;
+    --muted: #97a49e;
+    --accent: #3cbfa5;
+    --accent-ink: #6fd6c0;
+    --accent-soft: rgba(60, 191, 165, 0.10);
+    --surface: #161d1a;
+    --surface-2: #1c2421;
+    --line: #2a3530;
+    --crit: #ff8a80;
+    --crit-bg: rgba(255, 138, 128, 0.12);
+    --high: #ffa552;
+    --high-bg: rgba(255, 165, 82, 0.12);
+    --med: #e3c25a;
+    --med-bg: rgba(227, 194, 90, 0.10);
+    --low: #8fb3e8;
+    --low-bg: rgba(143, 179, 232, 0.12);
+    --ok: #6fc790;
+    --ok-bg: rgba(111, 199, 144, 0.12);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1412; --fg: #e6ebe8; --muted: #97a49e;
+  --accent: #3cbfa5; --accent-ink: #6fd6c0; --accent-soft: rgba(60,191,165,0.10);
+  --surface: #161d1a; --surface-2: #1c2421; --line: #2a3530;
+  --crit: #ff8a80; --crit-bg: rgba(255,138,128,0.12);
+  --high: #ffa552; --high-bg: rgba(255,165,82,0.12);
+  --med: #e3c25a; --med-bg: rgba(227,194,90,0.10);
+  --low: #8fb3e8; --low-bg: rgba(143,179,232,0.12);
+  --ok: #6fc790; --ok-bg: rgba(111,199,144,0.12);
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 15px; line-height: 1.62;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1060px; margin: 0 auto; }
+
+/* ── header band ─────────────────────────────── */
+.hero {
+  margin-top: calc(-1 * env(safe-area-inset-top, 0px));
+  padding-top: calc(env(safe-area-inset-top, 0px) + 44px);
+  background: linear-gradient(160deg, var(--accent-soft), transparent 55%);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 34px;
+}
+.hero .inner { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); max-width: 1060px; margin: 0 auto; }
+.eyebrow { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent-ink); }
+h1 { font-size: clamp(28px, 4.5vw, 40px); line-height: 1.12; font-weight: 700; letter-spacing: -0.015em; margin: 10px 0 12px; text-wrap: balance; max-width: 21ch; }
+.hero p.lede { color: var(--muted); max-width: 62ch; margin: 0; }
+.meta-row { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 22px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.meta-row b { color: var(--fg); font-weight: 600; }
+
+/* ── stat strip ─────────────────────────────── */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 30px 0 0; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+.tile .num { font-size: 30px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.tile .lbl { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-top: 6px; }
+.tile.c1 .num { color: var(--crit); } .tile.c2 .num { color: var(--high); }
+.tile.c3 .num { color: var(--med); } .tile.c4 .num { color: var(--low); }
+.tile.c0 .num { color: var(--accent); }
+
+/* severity distribution bar */
+.sevbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin-top: 26px; border: 1px solid var(--line); }
+.sevbar span { height: 100%; }
+.sevbar .s1 { background: var(--crit); } .sevbar .s2 { background: var(--high); }
+.sevbar .s3 { background: var(--med); } .sevbar .s4 { background: var(--low); }
+.sevbar-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+
+/* ── sections ─────────────────────────────── */
+section { margin-top: 58px; }
+h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; margin: 6px 0 6px; }
+.h2sub { color: var(--muted); margin: 0 0 20px; max-width: 70ch; }
+.rule { border: 0; border-top: 1px solid var(--line); margin: 0; }
+
+/* ── architecture cards ─────────────────────── */
+.arch { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.acard { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; }
+.acard .ahead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.acard h3 { font-size: 15.5px; font-weight: 600; margin: 0; }
+.acard .port { font-family: var(--font-mono); font-size: 12px; color: var(--accent-ink); font-weight: 600; white-space: nowrap; }
+.acard .stack { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); margin: 4px 0 10px; }
+.acard p { margin: 0 0 12px; font-size: 13.5px; color: var(--muted); }
+.acard .loc { margin-top: auto; font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 10px; }
+.acard .loc b { color: var(--fg); }
+
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; font-family: var(--font-mono); font-size: 12px; }
+.fnode { background: var(--surface-2); border: 1px solid var(--line); border-radius: 7px; padding: 7px 12px; font-weight: 500; white-space: nowrap; }
+.farrow { color: var(--muted); }
+.fnote { width: 100%; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+
+/* ── finding cards ─────────────────────────── */
+.finding { background: var(--surface); border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; padding: 18px 20px; margin-bottom: 14px; }
+.finding.crit { border-left-color: var(--crit); } .finding.high { border-left-color: var(--high); }
+.finding.med { border-left-color: var(--med); } .finding.low { border-left-color: var(--low); }
+.finding.bug { border-left-color: var(--low); }
+.chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+.chip { font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; }
+.chip.crit { color: var(--crit); background: var(--crit-bg); }
+.chip.high { color: var(--high); background: var(--high-bg); }
+.chip.med { color: var(--med); background: var(--med-bg); }
+.chip.low { color: var(--low); background: var(--low-bg); }
+.chip.tag { color: var(--muted); background: var(--surface-2); border: 1px solid var(--line); }
+.finding h3 { font-size: 15.5px; font-weight: 600; margin: 0 0 6px; }
+.finding p { margin: 0 0 8px; font-size: 14px; }
+.finding p:last-child { margin-bottom: 0; }
+.evi { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); background: var(--surface-2); border-radius: 6px; padding: 8px 11px; overflow-x: auto; white-space: nowrap; }
+.evi b { color: var(--fg); font-weight: 500; }
+code { font-family: var(--font-mono); font-size: 0.92em; background: var(--surface-2); border-radius: 4px; padding: 1px 5px; }
+
+/* attack chain callout */
+.chain { background: var(--crit-bg); border: 1px solid var(--crit); border-radius: 10px; padding: 20px 22px; margin-bottom: 20px; }
+.chain h3 { margin: 0 0 8px; font-size: 15.5px; color: var(--crit); font-weight: 700; }
+.chain p { margin: 0 0 10px; font-size: 14px; }
+.chain .steps { display: flex; flex-wrap: wrap; gap: 6px 0; align-items: center; font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; }
+.chain .step { background: var(--surface); border: 1px solid var(--crit); color: var(--fg); border-radius: 6px; padding: 5px 10px; }
+.chain .sarrow { color: var(--crit); padding: 0 6px; }
+
+/* compact lists */
+ul.tight { margin: 0; padding-left: 20px; }
+ul.tight li { margin-bottom: 7px; font-size: 14px; }
+ul.tight li b { font-weight: 600; }
+
+/* dead code grid */
+.dead { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.dcard { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+.dcard h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; font-family: var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent-ink); }
+.dcard ul { margin: 0; padding-left: 16px; }
+.dcard li { font-size: 12.5px; margin-bottom: 5px; color: var(--muted); }
+.dcard li code { font-size: 11px; white-space: nowrap; }
+
+/* positives */
+.pos { background: var(--ok-bg); border: 1px solid var(--ok); border-radius: 10px; padding: 20px 22px; }
+.pos h3 { color: var(--ok); margin: 0 0 10px; font-size: 15px; font-weight: 700; }
+.pos ul { margin: 0; padding-left: 20px; columns: 2; column-gap: 34px; }
+.pos li { break-inside: avoid; margin-bottom: 7px; font-size: 13.5px; }
+@media (max-width: 640px) { .pos ul { columns: 1; } }
+
+/* roadmap */
+.road { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.rcard { background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: 10px; padding: 18px; }
+.rcard .rlabel { font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--accent-ink); letter-spacing: 0.08em; }
+.rcard h3 { font-size: 15.5px; font-weight: 600; margin: 4px 0 10px; }
+.rcard ol { margin: 0; padding-left: 18px; }
+.rcard li { font-size: 13.5px; margin-bottom: 8px; }
+
+footer { margin: 64px 0 40px; padding-top: 18px; border-top: 1px solid var(--line); font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+</style>
+
+<div class="hero"><div class="inner">
+  <span class="eyebrow">Full project analysis · 3 December 2026</span>
+  <h1>AI System Audit Tool — platform review</h1>
+  <p class="lede">An end-to-end review of the three-service audit platform: the FastAPI audit engine, the Express LLM-management backend, and the React dashboard, plus deployment wiring. The platform is well-structured and defensively coded — but the security chains that hold it together are currently open.</p>
+  <div class="meta-row">
+    <span><b>3</b> services + deploy layer</span>
+    <span><b>≈13,100</b> lines of source</span>
+    <span><b>63</b> source files</span>
+    <span><b>12</b> API route groups</span>
+    <span>reviewed: engine · backend · frontend · compose</span>
+  </div>
+</div></div>
+
+<div class="wrap">
+
+<div class="stats">
+  <div class="tile c1"><div class="num">6</div><div class="lbl">Critical</div></div>
+  <div class="tile c2"><div class="num">6</div><div class="lbl">High</div></div>
+  <div class="tile c3"><div class="num">7</div><div class="lbl">Medium</div></div>
+  <div class="tile c4"><div class="num">9</div><div class="lbl">Bugs &amp; low</div></div>
+  <div class="tile c0"><div class="num">19</div><div class="lbl">Solid patterns</div></div>
+</div>
+<div class="sevbar" role="img" aria-label="Findings by severity: 6 critical, 6 high, 7 medium, 9 bugs and low">
+  <span class="s1" style="flex:6"></span><span class="s2" style="flex:6"></span><span class="s3" style="flex:7"></span><span class="s4" style="flex:9"></span>
+</div>
+<div class="sevbar-legend">
+  <span><i class="dot" style="background:var(--crit)"></i>Critical — fix before any network exposure</span>
+  <span><i class="dot" style="background:var(--high)"></i>High</span>
+  <span><i class="dot" style="background:var(--med)"></i>Medium</span>
+  <span><i class="dot" style="background:var(--low)"></i>Bugs / low</span>
+</div>
+
+<!-- ══════════════════ 1. ARCHITECTURE ══════════════════ -->
+<section id="architecture">
+  <hr class="rule">
+  <span class="eyebrow" style="display:block;margin-top:22px">01 · Architecture</span>
+  <h2>The platform at a glance</h2>
+  <p class="h2sub">Three services behind one reverse proxy, plus a Docker toolbox image for external scanning tools. The backend is the only service that requires a session; the engine trusts the network.</p>
+
+  <div class="arch">
+    <div class="acard">
+      <div class="ahead"><h3>Audit Engine</h3><span class="port">:8000</span></div>
+      <div class="stack">Python 3.11 · FastAPI · JSON file store</div>
+      <p>Core scanning: 5 scanner modules (LLM red team, SAST, supply chain, infra, governance), risk scoring (likelihood × impact × AI multiplier), compliance mapping to NIST AI RMF / ISO 42001 / OWASP LLM 2025 / MITRE ATLAS, CycloneDX AI-BOM, Markdown reports.</p>
+      <div class="loc"><b>≈4,100 lines</b> · 7 routers · 4 rule matrices · optional API-key gate (off)</div>
+    </div>
+    <div class="acard">
+      <div class="ahead"><h3>LLM Backend</h3><span class="port">:5000</span></div>
+      <div class="stack">Node 20 · Express 4 · Mongoose 8 · MongoDB</div>
+      <p>Session auth (hand-rolled HMAC tokens), LLM provider CRUD with AES-256-GCM key vault, inference proxy with usage tracking, and a reverse proxy that forwards <code>/api/audit/*</code> to the engine.</p>
+      <div class="loc"><b>≈2,100 lines</b> · 3 route groups · 3-tier user store (Mongo / users.json / memory)</div>
+    </div>
+    <div class="acard">
+      <div class="ahead"><h3>Dashboard UI</h3><span class="port">:3000</span></div>
+      <div class="stack">React 18 · CRA 5 · nginx (prod)</div>
+      <p>10 pages: dashboard, AI-BOM assets, scan orchestrator with live logs, findings catalog, compliance scorecards, reports, provider manager, adversarial chat console, settings, login/signup with decorative AI bot.</p>
+      <div class="loc"><b>≈6,900 lines</b> (src) · 12 pages · 8 components · no tests</div>
+    </div>
+    <div class="acard">
+      <div class="ahead"><h3>Deploy layer</h3><span class="port">compose</span></div>
+      <div class="stack">docker-compose ×2 · toolbox image · PS1 launcher</div>
+      <p>MongoDB 7, engine, backend, nginx frontend on a bridge network. A separate toolbox image (garak, promptfoo, pyrit, semgrep, modelscan…) is built from <code>deploy/toolbox</code> but not wired into compose. <code>start-platform.ps1</code> runs all three locally and streams logs.</p>
+      <div class="loc"><b>Toolbox image unreferenced by compose</b> · root docker-compose duplicated in deploy/</div>
+    </div>
+  </div>
+
+  <div class="flow">
+    <span class="fnode">Browser</span><span class="farrow">→</span>
+    <span class="fnode">nginx :3000</span><span class="farrow">→ /api/*</span>
+    <span class="fnode">Express :5000</span><span class="farrow">→ /api/audit/*</span>
+    <span class="fnode">FastAPI :8000</span>
+    <span class="farrow">⟶</span><span class="fnode">MongoDB :27017</span>
+    <span class="farrow">⟶</span><span class="fnode">Docker toolbox (host mode only)</span>
+    <span class="fnote">In Docker, the browser also tries to reach the engine directly at localhost:8000 for the status pill — this only works when the browser runs on the Docker host.</span>
+  </div>
+</section>
+
+<!-- ══════════════════ 2. CRITICAL ══════════════════ -->
+<section id="critical">
+  <span class="eyebrow">02 · Security findings</span>
+  <h2>Critical — fix before any exposure beyond localhost</h2>
+  <p class="h2sub">Six findings, one shape: every gate that is supposed to control access to the platform is currently either open, forgeable, or keyed to a public value.</p>
+
+  <div class="chain">
+    <h3>The chain these findings form</h3>
+    <p>None of the critical items below is difficult to exploit on their own — together they compose a single unauthenticated path from the network to arbitrary file reads and provider API keys:</p>
+    <div class="steps">
+      <span class="step">open signup</span><span class="sarrow">→</span>
+      <span class="step">role: admin accepted</span><span class="sarrow">→</span>
+      <span class="step">session token (forgeable secret)</span><span class="sarrow">→</span>
+      <span class="step">audit proxy</span><span class="sarrow">→</span>
+      <span class="step">engine, no API key</span><span class="sarrow">→</span>
+      <span class="step">SAST scan of any host path</span><span class="sarrow">→</span>
+      <span class="step">file contents returned as findings</span>
+    </div>
+  </div>
+
+  <div class="finding crit">
+    <div class="chips"><span class="chip crit">Critical</span><span class="chip tag">Backend</span></div>
+    <h3>C-1 · Open self-registration hands out admin-equivalent sessions</h3>
+    <p>Anyone can POST to <code>/api/auth/register</code> and receives a valid 12-hour token immediately. The <code>role</code> field is taken verbatim from the request body with no allowlist — <code>role:"admin"</code> is accepted — and <b>no route in the backend ever checks <code>req.user.role</code></b>, so every registered user already has full access regardless of role. That includes provider CRUD, the chat proxy (which spends real provider API credits), and the audit-engine proxy.</p>
+    <div class="evi"><b>auth.js:163</b> const { username, email, password, role = 'operator' } = req.body || {} — no validation · requireAuth sets req.user, nothing checks it</div>
+  </div>
+
+  <div class="finding crit">
+    <div class="chips"><span class="chip crit">Critical</span><span class="chip tag">Backend</span></div>
+    <h3>C-2 · Session tokens are forgeable by anyone with the source</h3>
+    <p><code>AUTH_TOKEN_SECRET</code> in the live <code>backend/.env</code> is the literal string that <code>session.js</code> falls back to when the variable is unset. Anyone who has read this codebase can mint valid admin tokens for 12 hours at a time. There is no startup warning for this fallback — the weak-password warning exists, the weak-secret warning does not. Docker-compose sets neither secret, so containerized deployments run the same fallback in <code>NODE_ENV=production</code>.</p>
+    <div class="evi"><b>backend/.env:17</b> AUTH_TOKEN_SECRET = source-code fallback value · <b>session.js:49</b> fallback 'dev-auth-secret-change-me' · compose sets no AUTH_TOKEN_SECRET</div>
+  </div>
+
+  <div class="finding crit">
+    <div class="chips"><span class="chip crit">Critical</span><span class="chip tag">Backend</span></div>
+    <h3>C-3 · Admin account runs on the public seeder default password</h3>
+    <p>The live admin password is <code>12345</code> — hardcoded in <code>seed_db.js</code> and printed in its console output, so it is not a secret in any sense. The startup guard in <code>session.js</code> only fires for unset or <code>change-me-now</code>, so this weak value passes silently. Docker deployments get the code default <code>admin / change-me-now</code> instead. Login is also permitted from <code>data/users.json</code> and an in-memory map, so the account exists in three places.</p>
+    <div class="evi"><b>backend/.env:14</b> AUDIT_ADMIN_PASSWORD = '12345' · <b>seed_db.js:27</b> hardcoded default · <b>session.js:28</b> warning only matches 'change-me-now'</div>
+  </div>
+
+  <div class="finding crit">
+    <div class="chips"><span class="chip crit">Critical</span><span class="chip tag">Engine</span></div>
+    <h3>C-4 · Audit engine API is unauthenticated and bound to all interfaces</h3>
+    <p>The engine's only auth is an optional <code>x-api-key</code> gate that activates when <code>AUDIT_API_KEY</code> is set — it is empty in every shipped configuration, and <code>run.py</code> binds <code>0.0.0.0</code> by default. Anyone on the network can drive the full API: list engagements and findings, run scans, pull reports, and trigger Docker pulls. The backend's proxy injects the key when configured, but the engine port is published directly in compose, bypassing the proxy entirely.</p>
+    <div class="evi"><b>run.py:15</b> host = 0.0.0.0 · <b>main.py:39</b> empty AUDIT_API_KEY = no auth · <b>compose</b> publishes 8000:8000 · frontend polls it directly</div>
+  </div>
+
+  <div class="finding crit">
+    <div class="chips"><span class="chip crit">Critical</span><span class="chip tag">Engine</span></div>
+    <h3>C-5 · Scan targets give arbitrary host filesystem read</h3>
+    <p>The scan API accepts a <code>source_path</code> that flows unvalidated into <code>os.walk</code>, file reads, code-snippet extraction, and secret-pattern matching in the SAST, supply-chain and governance scanners — and the findings (including matched secret lines and file contents as evidence) are returned through the API. A caller can point a "SAST scan" at any directory the process can read and get its contents back. The same path is mounted read-only into Docker tool containers, so containerized gitleaks/bandit can exfiltrate it too. ROE <code>allowed_targets</code> is the only scope control, and the seeded demo engagement ships with <code>["*"]</code>.</p>
+    <div class="evi"><b>scan.py:13</b> source_path · <b>sast_scanner.py:65-68</b> path used directly · <b>docker_tools.py:130</b> -v &lt;path&gt;:/target:ro · <b>db.py:52</b> seeded allowed_targets: ["*"]</div>
+  </div>
+
+  <div class="finding crit">
+    <div class="chips"><span class="chip crit">Critical</span><span class="chip tag">Deploy</span></div>
+    <h3>C-6 · Secrets ship in builds and deployment files</h3>
+    <p>Neither the backend nor the frontend has a <code>.dockerignore</code>, so <code>COPY . .</code> bakes the real <code>backend/.env</code> (admin password, token secret, vault key) and <code>data/users.json</code> (admin password hash) into every image layer. Both docker-compose files hardcode the AES vault's <code>ENCRYPTION_KEY</code> in plaintext. The live vault passphrase is a self-labeled dev-only value, so all stored provider API keys are encrypted under a key anyone with file access already knows. Mongo runs unauthenticated with its port published.</p>
+    <div class="evi"><b>compose:47</b> ENCRYPTION_KEY: ai-audit-platform-secret-key-2024 (×2 files) · <b>backend/.env:5</b> 'dev-only-insecure-…' · no .dockerignore in backend/ or frontend/ · mongo: 27017 published, no root user</div>
+  </div>
+</section>
+
+<!-- ══════════════════ 3. HIGH ══════════════════ -->
+<section id="high">
+  <hr class="rule"><span class="eyebrow" style="display:block;margin-top:22px">03 · Security findings</span>
+  <h2>High</h2>
+  <p class="h2sub">Issues that become critical the moment the platform leaves a single-user dev machine.</p>
+
+  <div class="finding high">
+    <div class="chips"><span class="chip high">High</span><span class="chip tag">Engine</span></div>
+    <h3>H-1 · SSRF primitives in two scanners</h3>
+    <p>The infra scanner GETs eight well-known MLOps paths against any <code>location_or_url</code> host:port, and the red-team scanner POSTs adversarial payloads to arbitrary endpoints (or the backend chat proxy). Combined with the unauthenticated API, these are clean internal-network probes from an attacker's chosen origin.</p>
+    <div class="evi"><b>infra_scanner.py:84-94</b> · <b>llm_redteam.py:97-111</b> · ROE substring matching is the only scope check</div>
+  </div>
+
+  <div class="finding high">
+    <div class="chips"><span class="chip high">High</span><span class="chip tag">Engine</span></div>
+    <h3>H-2 · The "sandboxed scanners" claim does not hold in Docker</h3>
+    <p>The engine's Dockerfile contains no Docker CLI and compose mounts no socket, so under docker-compose every containerized tool (garak, promptfoo, bandit, semgrep, gitleaks, picklescan, pip-audit) silently degrades to the built-in native analyzers. The toolbox image exists but nothing in compose references it. The sandbox story is real only in host-run mode.</p>
+    <div class="evi"><b>audit-engine/Dockerfile</b> — plain python:3.11-slim, no docker · <b>docker_tools.py:26-28</b> TOOLBOX_CONTEXT → deploy/toolbox (unreferenced by compose)</div>
+  </div>
+
+  <div class="finding high">
+    <div class="chips"><span class="chip high">High</span><span class="chip tag">Frontend</span></div>
+    <h3>H-3 · Dashboard fabricates compliance numbers when the backend is down</h3>
+    <p>Dashboard and Compliance pages fall back to hardcoded scores (<code>?? 80%</code>, <code>?? 87.5%</code>, <code>failing_probes || 4</code>) when the engine returns nothing. For an audit platform, silently displaying invented compliance percentages is a credibility failure — these should render "unavailable", not fake data.</p>
+    <div class="evi"><b>Dashboard.jsx:125,185,204,223</b> · <b>Compliance.jsx:79,105,131,134</b></div>
+  </div>
+
+  <div class="finding high">
+    <div class="chips"><span class="chip high">High</span><span class="chip tag">Backend</span></div>
+    <h3>H-4 · Regex injection and unvalidated sort key in provider list</h3>
+    <p>The <code>search</code> filter compiles raw user input into a RegExp (<code>new RegExp(search, 'i')</code>) — user-controlled regex is a ReDoS vector and pattern-injection into query filters. The <code>sortBy</code> parameter flows straight into the Mongoose sort object unvalidated. Notably, <code>auth.js</code> escapes its regexes properly; <code>llm.js</code> does not.</p>
+    <div class="evi"><b>llm.js:208</b> new RegExp(search, 'i') · <b>llm.js:216</b> sort object from user input</div>
+  </div>
+
+  <div class="finding high">
+    <div class="chips"><span class="chip high">High</span><span class="chip tag">Backend</span></div>
+    <h3>H-5 · Production error leakage and shared rate-limit bucket</h3>
+    <p>The global error handler returns <code>err.message</code> for arbitrary 500s in production (only the stack is dev-gated), leaking internal error text to clients. Behind the nginx frontend, <code>trust proxy</code> is never configured, so all clients share the proxy IP for the 1500 req/15 min limit — one noisy client can lock everyone out, or an attacker rotates nothing.</p>
+    <div class="evi"><b>errorHandler.js:54-60</b> · <b>server.js</b> — no app.set('trust proxy', …)</div>
+  </div>
+
+  <div class="finding high">
+    <div class="chips"><span class="chip high">High</span><span class="chip tag">Backend</span></div>
+    <h3>H-6 · Partial API-key disclosure and silent key corruption</h3>
+    <p>GET <code>/api/llm/providers/:id</code> returns <code>first3…last4</code> of the <b>decrypted</b> key via the model's toJSON transform — inconsistent with the full mask used on the list route. On update, if a client round-trips the masked value back, the mask string gets encrypted as if it were a new key, silently corrupting the credential.</p>
+    <div class="evi"><b>LLMProvider.js:140-154</b> toJSON decrypts for mask · <b>llm.js:242-250</b> full doc via res.json · PUT allowlist includes apiKey</div>
+  </div>
+</section>
+
+<!-- ══════════════════ 4. MEDIUM ══════════════════ -->
+<section id="medium">
+  <hr class="rule"><span class="eyebrow" style="display:block;margin-top:22px">04 · Security findings</span>
+  <h2>Medium</h2>
+  <p class="h2sub">Real weaknesses with narrower blast radius, or that need an existing foothold.</p>
+
+  <div class="finding med">
+    <div class="chips"><span class="chip med">Medium</span><span class="chip tag">Backend</span></div>
+    <h3>M-1 · Fixed-salt password hashing, mirrored to an un-ignored file</h3>
+    <p>All password hashing uses <code>scryptSync(password, 'ai-audit-auth-v1', 64)</code> — one global salt, no per-user salt, identical hashes for identical passwords. Every successful Mongo login also upserts the user's hash into <code>data/users.json</code>, which is not gitignored, so credential hashes spread to disk unintentionally.</p>
+    <div class="evi"><b>auth.js:78</b> · <b>session.js:25</b> · <b>auth.js:305</b> saveLocalUser on every Mongo login · <b>.gitignore</b> covers .env only</div>
+  </div>
+
+  <div class="finding med">
+    <div class="chips"><span class="chip med">Medium</span><span class="chip tag">Backend</span></div>
+    <h3>M-2 · No token revocation — logout is a no-op</h3>
+    <p>Logout returns 200 without invalidating anything (stateless tokens, no denylist), and the frontend never even calls it — the logout button only clears localStorage. A stolen token stays valid for its full 12-hour TTL. The frontend also lets the signup form choose the role client-side, compounding C-1.</p>
+    <div class="evi"><b>auth.js:409-411</b> no-op logout · <b>Header.jsx</b> setToken(null) only, logout() export never called · <b>Signup.jsx:61</b> role from UI</div>
+  </div>
+
+  <div class="finding med">
+    <div class="chips"><span class="chip med">Medium</span><span class="chip tag">Engine</span></div>
+    <h3>M-3 · Non-constant-time key compare, open /docs</h3>
+    <p>The optional API-key middleware compares with <code>!=</code> instead of <code>hmac.compare_digest</code> (the backend's token verify does use timing-safe compare — the engine doesn't). FastAPI's <code>/docs</code> stays open, publishing the full API surface. No rate limiting on any engine route.</p>
+    <div class="evi"><b>main.py:47</b> plain != compare · <b>main.py:53-59</b> docs open by default</div>
+  </div>
+
+  <div class="finding med">
+    <div class="chips"><span class="chip med">Medium</span><span class="chip tag">Frontend</span></div>
+    <h3>M-4 · JWT in localStorage, unconditional polling</h3>
+    <p>The session token lives in localStorage (standard XSS-theft consideration; no injection sink exists today, but the chat console renders model output). Scans.jsx polls every 5 s and the Header probes the engine every 8 s regardless of tab visibility, and the engine probe uses hardcoded <code>localhost:8000</code>, which breaks for any non-local browser.</p>
+    <div class="evi"><b>api.js:4-7</b> localStorage token · <b>Scans.jsx:81-95</b> 5 s poll · <b>Header.jsx:43,51</b> hardcoded engine URLs</div>
+  </div>
+
+  <div class="finding med">
+    <div class="chips"><span class="chip med">Medium</span><span class="chip tag">Engine</span></div>
+    <h3>M-5 · ROE enforcement is looser than it looks</h3>
+    <p>Target matching falls back to substring containment, so an ROE entry like <code>prod</code> matches any target containing "prod". The rate limit (<code>max_requests_per_second</code>) is honored only in the main OWASP probe loop — the garak/promptfoo/PyRIT/NeMo suites ignore it — and <code>allow_dos_testing</code> is passed into scan config but read by no scanner.</p>
+    <div class="evi"><b>scans.py:27-37</b> substring fallback · <b>llm_redteam.py:257</b> only rate-limited loop · allow_dos_testing never read</div>
+  </div>
+
+  <div class="finding med">
+    <div class="chips"><span class="chip med">Medium</span><span class="chip tag">Engine</span></div>
+    <h3>M-6 · Docker tool timeout kills the client, not the container</h3>
+    <p><code>subprocess.run(timeout=…)</code> returns rc 124 on timeout but leaves the tool container running — a hung scan tool keeps consuming resources after its "timeout".</p>
+    <div class="evi"><b>docker_tools.py:137-142</b></div>
+  </div>
+
+  <div class="finding med">
+    <div class="chips"><span class="chip med">Medium</span><span class="chip tag">Engine</span></div>
+    <h3>M-7 · Seeded engagement enables active testing by default</h3>
+    <p>The demo engagement seeds <code>allow_active_jailbreaks: True</code> and <code>allowed_targets: ["*"]</code> — the most permissive possible rules of engagement, active as soon as the engine starts with demo data.</p>
+    <div class="evi"><b>db.py:52</b> · seed runs unless AUDIT_SEED_DEMO=0</div>
+  </div>
+</section>
+
+<!-- ══════════════════ 5. FUNCTIONAL BUGS ══════════════════ -->
+<section id="bugs">
+  <hr class="rule"><span class="eyebrow" style="display:block;margin-top:22px">05 · Correctness</span>
+  <h2>Functional bugs</h2>
+  <p class="h2sub">Things that don't work the way the code and docs say they do.</p>
+
+  <div class="finding bug">
+    <div class="chips"><span class="chip low">Bug</span><span class="chip tag">Engine</span></div>
+    <h3>B-1 · Containerized garak scans a nonsense target, then reports findings</h3>
+    <p>The garak invocation is built with <code>--model_name &lt;asset version tag&gt;</code> — the computed target URL never reaches the tool. Any findings derived from a containerized garak run describe a probe of the wrong target. The branch is effectively decorative.</p>
+    <div class="evi"><b>llm_redteam.py:379-387</b> target_url computed, used only in finding text</div>
+  </div>
+
+  <div class="finding bug">
+    <div class="chips"><span class="chip low">Bug</span><span class="chip tag">Engine</span></div>
+    <h3>B-2 · Re-scanning stacks duplicate findings</h3>
+    <p>Deduplication fingerprints only within a single scan's raw findings; the store never reconciles against existing entries. Every re-run of the same scan duplicates every finding, inflating counts, severity totals, and the engagement risk score.</p>
+    <div class="evi"><b>normalizer.py</b> per-scan dedup · <b>scans.py:85-90</b> fresh UUIDs, no store reconciliation</div>
+  </div>
+
+  <div class="finding bug">
+    <div class="chips"><span class="chip low">Bug</span><span class="chip tag">Engine</span></div>
+    <h3>B-3 · Scans can hang in "Running" forever</h3>
+    <p>Per-scanner errors are caught, but an exception outside that loop (normalization, db.save) leaves the scan stuck at "Running". The "Failed" status documented in the model is never set anywhere.</p>
+    <div class="evi"><b>scans.py:53-114</b> no top-level try/except · <b>scan.py:17</b> documents Failed</div>
+  </div>
+
+  <div class="finding bug">
+    <div class="chips"><span class="chip low">Bug</span><span class="chip tag">Engine</span></div>
+    <h3>B-4 · Scanner severity hints are dead on the scan path</h3>
+    <p><code>normalize()</code> is called without <code>preserve_severity</code> for scanner findings, so every severity is re-derived from the risk score and the <code>severity_hint</code> mechanism is inert. Current numbers happen to land correctly; the mechanism just isn't doing what it says.</p>
+    <div class="evi"><b>scans.py:82</b> vs <b>base.py</b> severity_hint plumbing</div>
+  </div>
+
+  <div class="finding bug">
+    <div class="chips"><span class="chip low">Bug</span><span class="chip tag">Frontend</span></div>
+    <h3>B-5 · UI controls that promise things they don't do</h3>
+    <p>Settings "Save" shows a success toast and persists nothing. "Validate Endpoint" on a new provider only runs <code>new URL()</code> format checking but reports "Endpoint format verified" in language implying a live check. The Header search box and notification bell have no handlers. The Sidebar shows a hardcoded green "System Online" dot regardless of engine state.</p>
+    <div class="evi"><b>Settings.jsx:87-90</b> · <b>AddProvider.jsx:188-203</b> · <b>Header.jsx:111</b> · <b>Sidebar.jsx:81</b></div>
+  </div>
+
+  <div class="finding bug">
+    <div class="chips"><span class="chip low">Bug</span><span class="chip tag">Deploy</span></div>
+    <h3>B-6 · Two identical docker-compose files, drift waiting to happen</h3>
+    <p><code>docker-compose.yml</code> and <code>deploy/docker-compose.yml</code> are the same file modulo build-context paths. Fixes applied to one silently miss the other. The frontend Docker build also lacks a <code>.dockerignore</code>, so Windows-built <code>node_modules/</code> overwrites the Linux install and the stale <code>build/</code> ships into the image.</p>
+    <div class="evi"><b>docker-compose.yml</b> ≡ <b>deploy/docker-compose.yml</b> · frontend Dockerfile COPY . .</div>
+  </div>
+
+  <div class="finding bug">
+    <div class="chips"><span class="chip low">Bug</span><span class="chip tag">Backend</span></div>
+    <h3>B-7 · Offline-proxy and health edge cases</h3>
+    <p>The audit proxy assumes the engine always returns JSON on errors — a non-JSON error body throws and becomes a 500. The health endpoint probes three engine URLs sequentially with 3 s timeouts each (≈9 s worst case). Engine-offline GETs return fake-200 empty arrays — reasonable for UX, but it feeds the frontend's fabricated-fallback problem (H-3).</p>
+    <div class="evi"><b>server.js:106</b> res.json(error.response.data) · <b>health.js:27-44</b></div>
+  </div>
+
+  <div class="finding bug">
+    <div class="chips"><span class="chip low">Bug</span><span class="chip tag">Frontend</span></div>
+    <h3>B-8 · Missing favicon, unused 900 KB of images, UTF-16 logs</h3>
+    <p><code>index.html</code> references a favicon that doesn't exist (404 every load); two large images (~900 KB total) ship in every build but are referenced nowhere in src; the PowerShell launcher writes UTF-16 logs that are painful to grep; the launcher also force-kills whatever holds ports 8000/5000/3000 without asking.</p>
+    <div class="evi"><b>index.html:5</b> · <b>public/*.jpg</b> · <b>start-platform.ps1:31-41</b></div>
+  </div>
+</section>
+
+<!-- ══════════════════ 6. DEAD CODE ══════════════════ -->
+<section id="quality">
+  <hr class="rule"><span class="eyebrow" style="display:block;margin-top:22px">06 · Code quality</span>
+  <h2>Dead code &amp; drift</h2>
+  <p class="h2sub">A surprising amount for a young codebase — mostly response models and config that were planned but never wired.</p>
+
+  <div class="dead">
+    <div class="dcard">
+      <h3>Engine — never used</h3>
+      <ul>
+        <li><code>models/compliance.py</code> — whole file (<code>ComplianceGap</code>)</li>
+        <li>Response models <code>AIAsset</code>, <code>Finding</code>, <code>ScanJob</code> (only Create variants used)</li>
+        <li><code>risk_scorer.compute_ai_multiplier()</code></li>
+        <li><code>EvidenceItem.hash_sha256</code> — never computed; <code>datetime.utcnow</code> deprecated naive use</li>
+        <li><code>FindingCreate.cve_id</code> — never populated by any scanner</li>
+        <li><code>docker_tools.GARAK_IMAGE</code> + sync <code>run_toolbox()</code></li>
+        <li><code>sast_scanner.PROMPT_CONCAT_RE</code></li>
+        <li><code>.env.example</code>: <code>SCAN_TIMEOUT_SECONDS</code>, <code>MAX_CONCURRENT_PROBES</code> — documented, never read</li>
+      </ul>
+    </div>
+    <div class="dcard">
+      <h3>Backend — drift &amp; leftovers</h3>
+      <ul>
+        <li><code>stream</code> destructured in chat handler, hardcoded <code>stream:false</code> sent</li>
+        <li><code>crypto-js</code> dependency exists solely for a legacy decrypt branch</li>
+        <li><code>.env.example</code> stale — missing all 5 session/auth variables the login feature needs</li>
+        <li>Inconsistent admin-password defaults: <code>'change-me-now'</code> (session.js, auth.js) vs <code>'12345'</code> (seed_db.js)</li>
+        <li>Dockerfile: deprecated <code>npm install --production</code>, runs as root, no healthcheck</li>
+      </ul>
+    </div>
+    <div class="dcard">
+      <h3>Frontend — unused &amp; inconsistent</h3>
+      <ul>
+        <li>~9 unused api.js exports (<code>logout</code>, <code>getSession</code>, <code>getStats</code>, engagement getters…)</li>
+        <li>~20 unused react-icons imports across 8 files</li>
+        <li>Response-shape normalization re-derived per page instead of one helper</li>
+        <li>Two error-toasting styles, two modal implementations, <code>window.confirm</code> vs DeleteModal</li>
+        <li>CSS token names swapped: <code>--accent-cyan</code> is orange, <code>--accent-purple</code> is cyan</li>
+        <li>No tests, no ESLint config, no TypeScript anywhere in the project</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════ 7. POSITIVES ══════════════════ -->
+<section id="positives">
+  <hr class="rule"><span class="eyebrow" style="display:block;margin-top:22px">07 · What's working well</span>
+  <h2>Solid patterns worth keeping</h2>
+  <p class="h2sub">The codebase reads like competent engineering with a consistent degradation philosophy — the problems are almost all configuration and secret hygiene, not craftsmanship.</p>
+  <div class="pos">
+    <h3>Keep these</h3>
+    <ul>
+      <li>Atomic JSON persistence with corrupt-file backup and RLock serialization (db.py)</li>
+      <li>List-form subprocess construction throughout — no shell injection in docker_tools</li>
+      <li>Read-only container mounts + <code>--network none</code> for networkless tools</li>
+      <li>"Degrade to Info, never crash" scanner contract, verified by the smoke test</li>
+      <li>ROE scope enforcement at scan launch; manual findings routed through the same normalizer</li>
+      <li>Shared <code>build_finding</code> factory replacing earlier duplication</li>
+      <li>AES-256-GCM per-record IV with auth tags; timing-safe token and password compares (backend)</li>
+      <li>ObjectId validation on all <code>:id</code> routes; parameterized queries throughout</li>
+      <li>helmet + morgan + auth-specific rate limiter; async errors uniformly funneled (asyncHandler)</li>
+      <li>Graceful shutdown; DB-offline degradation handled consistently on every route</li>
+      <li>CORS restricted in production; engine CORS correctly avoids the <code>["*"]</code>+credentials trap</li>
+      <li>Frontend: no <code>dangerouslySetInnerHTML</code>, <code>eval</code>, or XSS sinks anywhere</li>
+      <li>Two-run py312/py314 smoke-tested degradation contract (tests/smoke_test.py)</li>
+      <li>Design doc (docs/architecture-source.txt) is a genuinely strong 10-phase methodology</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ══════════════════ 8. ROADMAP ══════════════════ -->
+<section id="roadmap">
+  <hr class="rule"><span class="eyebrow" style="display:block;margin-top:22px">08 · Remediation</span>
+  <h2>Fix plan, in the platform's own convention</h2>
+  <p class="h2sub">The engine generates 30/60/90-day remediation roadmaps for its clients — here is its own, sequenced by what unblocks safe exposure.</p>
+
+  <div class="road">
+    <div class="rcard">
+      <span class="rlabel">First 30 days</span>
+      <h3>Close the auth chain</h3>
+      <ol>
+        <li>Rotate every secret: strong <code>AUDIT_ADMIN_PASSWORD</code>, random 32-byte <code>AUTH_TOKEN_SECRET</code> and <code>ENCRYPTION_KEY</code> (re-encrypt provider keys), strong <code>AUDIT_API_KEY</code> shared by backend→engine.</li>
+        <li>Role allowlist on register (or disable open signup); enforce <code>req.user.role</code> on admin routes.</li>
+        <li>Validate <code>source_path</code> against an allowlisted roots config; never mount arbitrary host paths into tool containers.</li>
+        <li>Add <code>.dockerignore</code> to backend and frontend; move compose secrets to an env file; set Mongo root credentials.</li>
+        <li>Add a weak-secret startup warning for <code>AUTH_TOKEN_SECRET</code> fallback, and match the seeder's <code>12345</code> in the weak-password check.</li>
+      </ol>
+    </div>
+    <div class="rcard">
+      <span class="rlabel">By day 60</span>
+      <h3>Harden the perimeter</h3>
+      <ol>
+        <li>Bind engine and backend to localhost unless exposure is intended; publish only 3000 in compose.</li>
+        <li>Escape the provider <code>search</code> regex; allowlist sort keys; gate production error messages on <code>isOperational</code>; set <code>trust proxy</code>.</li>
+        <li>Per-user salt (or bcrypt/argon2) for passwords; stop mirroring hashes to users.json; gitignore <code>data/</code>.</li>
+        <li>Token revocation: short TTL + denylist on logout; wire the frontend logout to the API.</li>
+        <li>Fix the scan executor: top-level try/except → "Failed" status; store-level dedup on re-scan; pass the real target to garak; kill containers on timeout.</li>
+        <li>Replace frontend fabricated fallbacks with explicit "unavailable" states; route engine health through the backend.</li>
+      </ol>
+    </div>
+    <div class="rcard">
+      <span class="rlabel">By day 90</span>
+      <h3>Pay down the platform</h3>
+      <ol>
+        <li>Wire the toolbox image into compose (or a sidecar docker socket with care) so the sandbox claim holds in Docker; document the degradation honestly otherwise.</li>
+        <li>Unify ROE matching to exact/glob, apply rate limits across all suites, honor <code>allow_dos_testing</code>.</li>
+        <li>Introduce tests: pytest for the engine (normalizer, risk scorer, ROE), jest for backend auth/llm routes, one CRA smoke test.</li>
+        <li>Init git; delete the duplicate compose file; consolidate the response-shape helper and modal components in the frontend; remove dead code listed in §06.</li>
+        <li>Refresh <code>.env.example</code> (backend session vars); add favicon or drop the reference; gzip + security headers in nginx.conf.</li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<footer>
+  Analysis of working tree as of 2026-12-03 · engine ≈4,100 LOC · backend ≈2,100 LOC · frontend ≈6,900 LOC ·
+  severity counts: 6 critical / 6 high / 7 medium / 9 bugs &amp; low · file references point at the local repository.
+</footer>
+
+</div>

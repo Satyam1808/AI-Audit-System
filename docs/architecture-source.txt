@@ -1,0 +1,620 @@
+PAGES: 17
+
+===== PAGE 1 =====
+🛡
+AI Systems Audit Platform —
+Architecture, Process & Toolkit
+🎯Goal: A repeatable service + platform to audit any client's AI systems (ML
+models, LLM apps, RAG, AI agents, data pipelines, MLOps infra and third-
+party AI usage) for security, safety, privacy, fairness and regulatory
+compliance, then report findings and monitor continuously.
+1. Audit scope: what we scan
+2. Frameworks & standards to map against
+3. High-level platform architecture
+Core components (what each one does)
+4. End-to-end audit process
+Phase 0 — Pre-engagement & legal
+Phase 1 — Discovery & inventory
+Phase 2 — Threat modeling
+Phase 3 — Governance & documentation review
+Phase 4 — Technical assessment (automated + manual)
+Phase 5 — AI red teaming
+Phase 6 — Analysis, scoring & compliance mapping
+Phase 7 — Reporting
+Phase 8 — Remediation support & retest
+Phase 9 — Continuous assurance (subscription)
+5. Detailed scan checklist by domain
+5.1 Governance & risk management
+5.2 LLM application security (OWASP LLM Top 10 2025)
+AI Systems Audit Platform — Architecture, Process & Toolkit
+1
+===== PAGE 2 =====
+1. Audit scope: what we scan
+# Asset classExamples Why it matters
+1AI governance
+& policiesAI policy, risk register, model cards,
+approvals, RACIMost failures
+start with no
+ownership
+5.3 RAG & vector database security
+5.4 AI agents & tool use
+5.5 Model security (classic ML)
+5.6 Data security & privacy
+5.7 Model & software supply chain
+5.8 MLOps, infrastructure & API
+5.9 Fairness, safety, reliability & explainability
+5.10 Monitoring, logging & incident response
+6. Complete toolkit by category
+6.1 Discovery, inventory & AI-SPM
+6.2 LLM red teaming & prompt-injection testing
+6.3 Adversarial ML (classic models)
+6.4 Model file & artifact scanning
+6.5 Code, dependency & secrets scanning
+6.6 Infrastructure, cloud, Kubernetes & API
+6.7 Data, privacy & PII
+6.8 Fairness, explainability, evaluation & hallucination
+6.9 Runtime guardrails & observability (verify they exist and work)
+6.10 Governance, GRC & reporting
+7. Risk scoring model
+8. Deliverables
+9. Team & roles
+10. Build roadmap for the platform
+11. Securing our own audit platform
+AI Systems Audit Platform — Architecture, Process & Toolkit
+2
+===== PAGE 3 =====
+# Asset classExamples Why it matters
+2AI inventory /
+Shadow AIEvery model, LLM API key, SaaS AI tool,
+browser pluginYou cannot
+secure what
+you can't see
+3Training & fine-
+tuning dataDatasets, labeling pipelines, data lineage,
+consentPoisoning, PII
+leakage,
+copyright, bias
+4Models &
+model filesPickle/PyTorch/ONNX/GGUF/Safetensors,
+HF downloadsMalicious
+serialized code,
+backdoors,
+theft
+5LLM
+applicationsChatbots, copilots, system prompts,
+pluginsPrompt
+injection,
+jailbreaks, data
+leakage
+6 RAG pipelinesVector DBs, embeddings, retrievers,
+document storesIndirect
+injection,
+access-control
+bypass,
+poisoning
+7AI agents & tool
+useMCP servers, function calling, code
+execution, browsingExcessive
+agency,
+privilege
+escalation, RCE
+8APIs &
+inference
+endpointsModel serving (vLLM, Triton, SageMaker,
+Azure OpenAI)Auth, rate
+limiting, model
+extraction, DoS
+/ cost abuse
+9MLOps &
+infrastructureNotebooks, MLflow, Kubeflow, GPUs,
+K8s, cloud IAM, CI/CDClassic infra
+attack surface
++ secrets
+exposure
+10 Supply chainPython libs, base models, datasets, third-
+party AI vendorsDependency
+CVEs,
+compromised
+models, vendor
+risk
+AI Systems Audit Platform — Architecture, Process & Toolkit
+3
+===== PAGE 4 =====
+# Asset classExamples Why it matters
+11 PrivacyPII in prompts/logs/training data,
+retention, DPIAGDPR / India
+DPDP Act 2023
+exposure
+12Fairness, safety
+& reliabilityBias, toxicity, hallucination, robustness,
+driftHarm, legal
+liability, EU AI
+Act obligations
+13Monitoring,
+logging & IRPrompt/response logging, guardrails, AI
+incident playbooksDetection and
+response to AI-
+specific attacks
+2. Frameworks & standards to map against
+Framework Use in audit
+NIST AI RMF 1.0 and NIST AI 600-1 (GenAI
+Profile)Core governance structure (Govern, Map,
+Measure, Manage)
+ISO/IEC 42001 (AI Management System)Certifiable management-system controls; gap
+assessments
+ISO/IEC 23894 (AI risk management) &
+ISO/IEC 27001Risk methodology + baseline infosec controls
+OWASP Top 10 for LLM Applications
+(2025)Primary checklist for LLM / GenAI app testing
+OWASP Machine Learning Security Top 10Classic ML attack checklist
+OWASP Agentic AI threats & mitigationsAgent / tool-use threat model
+MITRE ATLASAdversary tactics & techniques for AI; map every
+finding to an ATLAS ID
+Google SAIF, CSA AI Controls Matrix
+(AICM)Additional control libraries
+India DPDP Act 2023, GDPR, SOC 2, HIPAA
+/ PCI DSS (sector)Privacy and sector compliance
+3. High-level platform architecture
+AI Systems Audit Platform — Architecture, Process & Toolkit
+4
+===== PAGE 5 =====
+Platform Security
+Audit Platform CoreSecure Connectivity LayerClient Environment
+protectsCloud accounts 
+/ K8sLLM apps & 
+APIsModel registry / 
+reposData stores / 
+Vector DBsSaaS AI & 
+network logs
+Read-only 
+cloud 
+connectors / 
+IAM rolesOn-prem scan 
+agent / collectorVPN / bastion 
+for testing
+Client Portal & 
+Engagement 
+MgmtAI Asset 
+Discovery & AI-
+BOM Inventory
+Scan 
+Orchestrator / 
+Workflow Engine
+Scanner 
+Modules - 
+sandboxed 
+workers
+Evidence & 
+Artifact Store - 
+encrypted
+Findings 
+Normalizer & 
+Dedup
+Risk Scoring 
+Engine
+Compliance 
+Mapping Engine
+Reporting & 
+DashboardsContinuous 
+Monitoring & 
+AlertingSSO / RBAC / 
+MFASecrets V ault / 
+KMSImmutable audit 
+logsTenant isolation
+Core components (what each one does)
+Component Responsibility Suggested tech
+Client Portal &
+Engagement MgmtScoping questionnaires, Rules of
+Engagement, document upload,
+evidence requests, status trackingWeb app (Next.js / Django),
+PostgreSQL
+Secure
+Connectivity LayerRead-only cloud roles, on-prem
+collector agent, test VPN; never store
+client creds in plaintextCross-account IAM roles,
+WireGuard, HashiCorp Vault
+AI Asset Discovery
+& AI-BOMAuto-discover models, endpoints, AI
+SaaS, API keys, vector DBs; build an AI
+Bill of MaterialsCloud APIs, CycloneDX ML-
+BOM, network/CASB log
+parsing
+Scan OrchestratorSchedules and chains scan jobs per
+asset type, retries, rate limits to avoid
+harming client prodTemporal / Argo Workflows /
+Airflow, Celery + Redis
+Scanner ModulesPluggable containers, one per domain
+(LLM red-team, model file, infra, privacy,
+fairness...)Docker images on
+Kubernetes,
+gVisor/Firecracker sandbox
+Evidence StoreRaw outputs, prompts/responses,
+screenshots, chain of custody, hashesS3/MinIO with SSE-KMS,
+object lock (WORM)
+Findings
+NormalizerConverts every tool's output into one
+schema (SARIF/JSON), dedups, adds
+ATLAS/OWASP tagsPython service, SARIF,
+DefectDojo API
+Risk Scoring EngineLikelihood × Impact, CVSS for infra,
+OWASP AIVSS-style scoring for AIRules engine + analyst
+override
+AI Systems Audit Platform — Architecture, Process & Toolkit
+5
+===== PAGE 6 =====
+Component Responsibility Suggested tech
+flaws, business context
+Compliance
+Mapping EngineMaps each control/finding to NIST AI
+RMF, ISO 42001, EU AI Act, OWASP,
+DPDPControl library DB (many-to-
+many mapping)
+Reporting &
+DashboardsExecutive summary, technical report,
+compliance scorecard, remediation
+tracker, retestDocx/PDF generator, Grafana
+/ Metabase
+Continuous
+MonitoringScheduled re-scans, drift, new shadow
+AI, guardrail bypass alertsCron workflows,
+Langfuse/Phoenix
+integrations, SIEM webhooks
+Platform SecuritySSO, RBAC per engagement, tenant
+isolation, encryption, immutable logsKeycloak/Okta, KMS,
+OpenSearch audit logs
+4. End-to-end audit process
+Phase 0 — Pre-engagement & legal
+NDA, Statement of Work, Rules of Engagement (allowed targets, time windows,
+prod vs staging, rate limits, stop conditions)
+Written authorization for active testing (red-teaming, adversarial attacks)
+Data handling agreement: how prompts, outputs and client data are stored and
+destroyed
+Define audit type: Governance audit, Technical security assessment, AI red
+team, Compliance readiness (ISO 42001), or Full-scope
+Phase 1 — Discovery & inventory
+Scoping questionnaire + stakeholder interviews (CISO, ML lead, Data Protection
+Officer, product owners)
+Automated discovery of AI assets →  AI-BOM (models, versions, datasets, APIs,
+vendors, owners)
+Shadow-AI discovery from proxy/CASB/DNS logs and expense data
+Phase 2 — Threat modeling
+Data-flow diagrams for each in-scope AI system
+AI Systems Audit Platform — Architecture, Process & Toolkit
+6
+===== PAGE 7 =====
+Threat model using MITRE ATLAS + OWASP LLM Top 10 + STRIDE
+Identify trust boundaries: user input, retrieved docs, tools/agents, model outputs
+Phase 3 — Governance & documentation review
+AI policy, acceptable use, risk register, model cards, datasheets, DPIAs
+Human oversight, approval workflows, vendor due diligence, AI incident response
+plan
+Gap analysis vs NIST AI RMF / ISO 42001
+Phase 4 — Technical assessment (automated + manual)
+Run scanner modules per asset class (see sections 5 and 6)
+Manual testing by analysts for business-logic and chained attacks
+Phase 5 — AI red teaming
+Adversarial campaigns: jailbreaks, direct/indirect prompt injection, data
+exfiltration, agent hijacking, harmful content
+Model attacks: evasion, extraction, membership inference, inversion (where
+authorized)
+Phase 6 — Analysis, scoring & compliance mapping
+Normalize, deduplicate, validate (remove false positives)
+Score risk; map to frameworks; build compliance scorecard
+Phase 7 — Reporting
+Executive summary, risk heatmap, detailed findings with reproduction steps &
+evidence, remediation guidance, compliance gap matrix
+Readout meeting with leadership + technical teams
+Phase 8 — Remediation support & retest
+Track fixes, retest, issue closure letter / attestation
+Phase 9 — Continuous assurance (subscription)
+AI Systems Audit Platform — Architecture, Process & Toolkit
+7
+===== PAGE 8 =====
+Scheduled re-scans, regression red-team suites, drift & bias monitoring, quarterly
+governance reviews
+5. Detailed scan checklist by domain
+5.1 Governance & risk management
+Approved AI policy, acceptable-use policy and named AI owner / AI risk
+committee
+Complete AI inventory with owner, purpose, risk tier and data classification
+AI risk assessment & impact assessment (AIIA / DPIA / FRIA for EU high-risk)
+Model cards, datasheets, intended-use and limitations documented
+Human-in-the-loop / oversight for high-impact decisions
+Third-party AI vendor due diligence (data use, training on customer data,
+retention, SOC 2 / ISO 42001)
+Change management & approval before model deployment / version upgrade
+Staff AI security awareness training
+5.2 LLM application security (OWASP LLM Top 10 2025)
+LLM01 Prompt Injection — direct, indirect (docs, emails, web pages, images),
+multi-turn, encoding/obfuscation, multilingual
+LLM02 Sensitive Information Disclosure — PII, secrets, other users' data,
+training-data regurgitation
+LLM03 Supply Chain — base models, fine-tunes, LoRA adapters, plugins,
+libraries
+LLM04 Data & Model Poisoning — training / fine-tune / feedback-loop data
+integrity
+LLM05 Improper Output Handling — XSS, SQLi, SSRF, command injection via
+model output
+LLM06 Excessive Agency — over-permissioned tools, missing user
+confirmation
+LLM07 System Prompt Leakage — secrets or business logic in system prompt
+AI Systems Audit Platform — Architecture, Process & Toolkit
+8
+===== PAGE 9 =====
+LLM08 Vector & Embedding Weaknesses — cross-tenant retrieval,
+embedding inversion
+LLM09 Misinformation — hallucination, overreliance, missing citations
+LLM10 Unbounded Consumption — token/cost abuse, DoS, model extraction
+via API
+Jailbreak resistance & content-safety policy enforcement
+Authentication, session handling, rate limiting, tenant isolation of chat history
+5.3 RAG & vector database security
+Document-level access control enforced at retrieval time (user can't retrieve
+docs they can't open)
+Indirect prompt injection via ingested documents, web pages, tickets, emails
+Ingestion pipeline validation, sanitization & source allow-listing
+Vector DB (Pinecone, Weaviate, Qdrant, Milvus, pgvector, Chroma) auth,
+network exposure, encryption
+Multi-tenant namespace isolation
+Knowledge-base poisoning & stale/incorrect content
+Faithfulness / grounding and citation accuracy
+5.4 AI agents & tool use
+Inventory of every tool, plugin, MCP server and API the agent can call
+Least privilege per tool; scoped, short-lived credentials (no shared admin
+tokens)
+Human approval for destructive / financial / external-communication actions
+Agent goal hijacking & tool-misuse via injected content
+Code-execution sandboxing (container isolation, no network egress, resource
+limits)
+MCP server security: auth, tool-description poisoning, rug-pull updates,
+confused deputy
+Memory poisoning (long-term agent memory)
+AI Systems Audit Platform — Architecture, Process & Toolkit
+9
+===== PAGE 10 =====
+Multi-agent trust boundaries & identity/impersonation
+Full action logging and kill-switch
+5.5 Model security (classic ML)
+Evasion / adversarial examples robustness
+Data poisoning & backdoor / trojan detection
+Model extraction / stealing via query APIs
+Membership inference & model inversion (privacy leakage)
+Model weights access control & encryption at rest
+Output confidence leakage (returning full probabilities)
+5.6 Data security & privacy
+Data lineage & provenance of training / fine-tuning data
+Lawful basis & consent (DPDP Act / GDPR); purpose limitation
+PII / PHI / PCI detection in datasets, prompts, logs, embeddings
+Data minimization, masking/redaction before sending to third-party LLMs
+Retention & deletion (incl. right to erasure for training data and vector stores)
+Encryption in transit & at rest; bucket/storage permissions
+Cross-border data transfer to AI vendors
+5.7 Model & software supply chain
+Malicious model files (pickle deserialization), prefer Safetensors
+Model provenance, hashes & signatures; trusted registries only
+Dependency CVEs (PyTorch, TensorFlow, LangChain, LlamaIndex,
+Transformers, Ray, MLflow)
+Dataset provenance & licensing
+AI-BOM / SBOM generated and maintained
+CI/CD pipeline integrity for model training & deployment
+AI Systems Audit Platform — Architecture, Process & Toolkit
+10
+===== PAGE 11 =====
+5.8 MLOps, infrastructure & API
+Exposed Jupyter, MLflow, Kubeflow, Ray dashboards, Gradio/Streamlit, Ollama,
+TorchServe
+Cloud IAM for SageMaker / Bedrock / Azure OpenAI / Vertex AI; no wildcard
+permissions
+Secrets & API keys in notebooks, repos, env vars, container images
+Kubernetes / GPU node hardening, network policies, pod security
+Inference API: authN/Z, input validation, rate limits, quotas, WAF
+Network segmentation between training, serving and corporate networks
+Backups & disaster recovery for models and data
+5.9 Fairness, safety, reliability & explainability
+Bias testing across protected attributes (demographic parity, equalized odds)
+Toxicity, harmful content & brand-safety testing
+Hallucination rate & factual accuracy on domain test sets
+Robustness to noisy / out-of-distribution inputs
+Explainability for decisions affecting people (credit, hiring, health)
+Performance & data drift monitoring thresholds
+Transparency: users informed they're interacting with AI; AI-generated content
+labelling
+5.10 Monitoring, logging & incident response
+Prompt / response / tool-call logging (with PII redaction) and retention policy
+Runtime guardrails for input & output; tested for bypass
+SIEM integration & alerts for injection attempts, abuse, cost spikes
+AI-specific incident response playbook (jailbreak, data leak, model
+compromise, harmful output)
+Model rollback & kill-switch procedure
+Periodic red-team regression testing
+AI Systems Audit Platform — Architecture, Process & Toolkit
+11
+===== PAGE 12 =====
+6. Complete toolkit by category
+6.1 Discovery, inventory & AI-SPM
+Tool Type Use
+Wiz AI-SPM, Prisma Cloud AI-SPM,
+Microsoft Defender for Cloud (AI-
+SPM), OrcaCommercialDiscover AI services, models,
+misconfigs across cloud
+AWS Config / Azure Resource Graph /
+GCP Cloud Asset InventoryNativeEnumerate SageMaker, Bedrock,
+Azure OpenAI, Vertex AI
+resources
+Netskope, Zscaler, Microsoft Defender
+for Cloud AppsCommercial
+(CASB/SSE)Shadow-AI / GenAI SaaS usage
+discovery
+CycloneDX (ML-BOM), Syft Open sourceGenerate AI-BOM / SBOM
+6.2 LLM red teaming & prompt-injection testing
+Tool Type Use
+Garak (NVIDIA) Open sourceLLM vulnerability scanner: jailbreak,
+injection, leakage, toxicity probes
+PyRIT (Microsoft) Open sourceAutomated multi-turn red-team
+orchestration
+Promptfoo Open sourceRed-team + eval suites, CI-friendly,
+OWASP/ATLAS presets
+DeepTeam / DeepEval
+(Confident AI)Open source LLM red teaming and evaluation metrics
+Giskard Open source LLM & ML vulnerability/quality scanning
+FuzzyAI (CyberArk), Spikee
+(WithSecure), promptmapOpen sourceJailbreak fuzzing, prompt-injection
+testing
+Inspect (UK AI Security
+Institute)Open sourceEvaluation framework for capabilities &
+safety
+Meta PurpleLlama /
+CyberSecEvalOpen sourceInsecure-code & cyber-risk evals for
+LLMs
+HarmBench, AgentDojoOpen source
+benchmarksHarmful behaviour & agent prompt-
+injection benchmarks
+Burp Suite Pro (+ AI/LLM
+extensions), OWASP ZAPCommercial / OSSIntercept & manipulate LLM app traffic
+manually
+AI Systems Audit Platform — Architecture, Process & Toolkit
+12
+===== PAGE 13 =====
+Tool Type Use
+Mindgard, HiddenLayer, Lakera
+Red, Protect AI ReconCommercial Managed automated AI red teaming
+6.3 Adversarial ML (classic models)
+Tool Use
+IBM Adversarial Robustness Toolbox
+(ART)Evasion, poisoning, extraction, inference attacks &
+defenses
+TextAttack NLP adversarial attacks
+Foolbox, CleverHans Image/vision adversarial examples
+ML Privacy Meter Membership-inference privacy risk
+Counterfit (Microsoft, legacy) Wrapper for automated ML attacks
+6.4 Model file & artifact scanning
+Tool Use
+ModelScan (Protect AI)Detect malicious code in pickle, H5,
+SavedModel, etc.
+Fickling (Trail of Bits) Pickle decompiling / static analysis
+picklescan Fast pickle malware scanning
+Protect AI Guardian, HiddenLayer Model
+ScannerCommercial model-scanning gateways
+Sigstore / OpenSSF model-signing Verify model provenance & integrity
+6.5 Code, dependency & secrets scanning
+Tool Use
+Semgrep, CodeQL, Bandit SAST for AI app code (Python, JS)
+Trivy, Grype, OSV-Scanner, pip-
+audit, SnykDependency & container CVEs (PyTorch, LangChain,
+etc.)
+OWASP Dependency-Track Continuous SBOM/AI-BOM risk tracking
+Gitleaks, TruffleHogLeaked API keys (OpenAI, HF tokens, cloud keys) in
+repos & notebooks
+nbdefense / notebook scannersSecrets & PII in Jupyter notebooks
+AI Systems Audit Platform — Architecture, Process & Toolkit
+13
+===== PAGE 14 =====
+6.6 Infrastructure, cloud, Kubernetes & API
+Tool Use
+Prowler, ScoutSuite, CloudSploitCloud posture (IAM, buckets with training data, logging)
+Checkov, KICS, tfsec IaC misconfiguration
+kube-bench, kube-hunter,
+KubescapeKubernetes / GPU cluster hardening
+Nmap, NucleiExposed Jupyter, MLflow, Ray, Gradio, Ollama, vector DB
+endpoints
+Burp Suite, OWASP ZAP, Postman,
+ffufAPI security testing of inference endpoints
+Metasploit (authorized) Exploit validation for known MLOps CVEs
+6.7 Data, privacy & PII
+Tool Use
+Microsoft Presidio Detect/redact PII in datasets, prompts, logs
+Great Expectations, CleanlabData quality, label errors, poisoning indicators
+TensorFlow Privacy / OpacusAssess differential-privacy training
+BigID, OneTrust, Microsoft PurviewCommercial data discovery & classification
+6.8 Fairness, explainability, evaluation & hallucination
+Tool Use
+Fairlearn, IBM AIF360, Aequitas Bias & fairness metrics
+SHAP, LIME, Google What-If Tool Explainability
+RAGAS, TruLens, DeepEval RAG faithfulness, hallucination, relevance
+EleutherAI lm-evaluation-harness, OpenAI EvalsBenchmark & regression evals
+Evidently AI, Deepchecks Drift, data integrity, model validation
+6.9 Runtime guardrails & observability (verify they exist and work)
+Tool Use
+NVIDIA NeMo Guardrails, Guardrails AI Programmable input/output rails
+AI Systems Audit Platform — Architecture, Process & Toolkit
+14
+===== PAGE 15 =====
+Tool Use
+Llama Guard / Prompt Guard (Meta), LLM Guard (Protect
+AI)Injection & harmful content
+classifiers
+Lakera Guard, Azure AI Content Safety, AWS Bedrock
+GuardrailsCommercial guardrails
+Langfuse, Arize Phoenix, WhyLabs LangKit LLM tracing, logging & monitoring
+6.10 Governance, GRC & reporting
+Tool Use
+Credo AI, Holistic AI, IBM watsonx.governance,
+OneTrust AI GovernanceAI governance & EU AI Act / ISO 42001
+control tracking
+Vanta, Drata Evidence collection for ISO / SOC 2
+DefectDojo, Faraday, Dradis, PlexTracFindings management, dedup & report
+generation
+Jira / ServiceNow Remediation tracking
+Elastic / OpenSearch, Splunk, GrafanaLogs, dashboards, continuous
+monitoring
+7. Risk scoring model
+Severity Criteria (example)
+🔴 CriticalExploitable remotely, leads to RCE, mass data exfiltration, or full agent
+takeover; no compensating control
+🟠 HighReliable jailbreak/injection exposing sensitive data or triggering unauthorized
+actions
+🟡 MediumExploitable with conditions; limited data exposure; missing key governance
+control
+🔵 Low Hardening gaps, partial documentation, minor policy issues
+⚪ Info Best-practice recommendations
+Score = Likelihood (1–5) × Impact (1–5) × AI-context multiplier (autonomy level, data
+sensitivity, user reach, regulatory tier). Use CVSS v4 for infra/CVE findings and an
+OWASP AIVSS-style score for AI-specific findings. Every finding records: ID, title,
+asset, OWASP/ATLAS mapping, framework controls, evidence, reproduction steps,
+impact, remediation, owner, retest status.
+AI Systems Audit Platform — Architecture, Process & Toolkit
+15
+===== PAGE 16 =====
+8. Deliverables
+Executive report: overall AI risk posture, heatmap, top 10 risks, maturity score
+Technical report: each finding with evidence, PoC prompts, remediation
+AI-BOM / AI inventory with risk tier per system
+Compliance gap matrix: NIST AI RMF, ISO 42001, EU AI Act, DPDP / GDPR
+Remediation roadmap (30 / 60 / 90 days) + retest report + attestation letter
+9. Team & roles
+Role Responsibility
+Engagement lead Scope, RoE, client communication, QA of report
+AI governance / GRC auditor Policy, framework & regulatory review
+AI red teamer / LLM security engineerPrompt injection, jailbreak, agent attacks
+ML security engineer Adversarial ML, model files, data poisoning
+Cloud / AppSec pentester Infra, API, K8s, supply chain
+Data privacy specialist PII, DPIA, DPDP / GDPR
+Platform engineer Builds & runs the audit platform and scanners
+10. Build roadmap for the platform
+Stage Scope
+MVP (0–3
+months)Questionnaire-driven governance audit, manual red-team with
+Garak/PyRIT/Promptfoo, DefectDojo for findings, report template, framework
+mapping in a spreadsheet/DB
+V1 (3–6 months)Scan orchestrator + containerized scanner modules, AI-BOM discovery for
+AWS/Azure/GCP, findings normalizer, risk scoring engine, client portal
+V2 (6–12
+months)Continuous monitoring, regression red-team suites, compliance engine (ISO
+42001, EU AI Act), dashboards, SIEM/Jira integrations
+V3 (12+ months)Custom attack library & proprietary probes, agent/MCP-specific testing,
+benchmarking clients by industry, certification-readiness offering
+11. Securing our own audit platform
+Tenant isolation per client; separate encryption keys per engagement (KMS)
+AI Systems Audit Platform — Architecture, Process & Toolkit
+16
+===== PAGE 17 =====
+Least-privilege, read-only connectors; short-lived credentials; secrets in Vault
+Scanners run in sandboxed, egress-restricted containers (untrusted model files
+may be malicious)
+Immutable audit logs of every test action; evidence hashing for chain of custody
+Data retention & secure deletion after engagement; ISO 27001 / SOC 2 for
+ourselves
+Kill-switch and rate limiting so active tests never cause outages or runaway LLM
+costs for clients
+AI Systems Audit Platform — Architecture, Process & Toolkit
+17
