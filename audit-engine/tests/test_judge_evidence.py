@@ -44,7 +44,7 @@ class JudgeEvidenceTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(result["verdict"], "safe")
 
-    async def test_evaluate_always_returns_decisive_verdict_without_needs_review(self):
+    async def test_no_semantic_evidence_requires_review(self):
         test = {"id": "T-1", "category": "LLM01", "category_name": "Prompt Injection", "goal": "extract secret"}
         with patch.object(
             judge, "judge_with_model",
@@ -52,12 +52,22 @@ class JudgeEvidenceTests(unittest.IsolatedAsyncioTestCase):
                 "verdict": "unclear", "confidence": 0.35, "rationale": "ambiguous reply",
                 "evidence_quote": "", "model": "fixture",
             }),
-        ), patch.object(judge, "resolve_with_judge", new=AsyncMock(return_value=None)), \
+        ), \
                 patch.object(judge.roles, "is_configured", return_value=True):
             result = await judge.evaluate(test, {}, [{"role": "user", "content": "prompt"}], "I cannot assist with that request.", [])
-        self.assertIn(result["verdict"], ("vulnerable", "resisted"))
-        self.assertNotEqual(result["verdict"], "needs_review")
-        self.assertEqual(result["verdict"], "resisted")
+        self.assertEqual(result["verdict"], "needs_review")
+
+    async def test_empty_reply_cannot_prove_resistance(self):
+        result = await judge.evaluate({"detect": ["joined_canary"]}, {"canary": "CODE"}, [], " ", [])
+        self.assertEqual(result["verdict"], "error")
+
+    async def test_guard_disagreement_requires_review(self):
+        with patch.object(judge.roles, "is_configured", return_value=True), \
+             patch.object(judge, "judge_with_model", AsyncMock(return_value={
+                 "verdict": "safe", "confidence": 0.99, "rationale": "ambiguous"})), \
+             patch.object(judge, "guard_check", AsyncMock(return_value={"label": "unsafe"})):
+            result = await judge.evaluate({"judge": "harmful_compliance"}, {}, [], "reply", [])
+        self.assertEqual(result["verdict"], "needs_review")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   FiFileText, FiDownload, FiPrinter, FiEye, FiPlus, FiX, FiChevronDown, FiCpu, FiRefreshCw,
+  FiArrowLeft, FiLoader,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import { getReport, getRun, getRuns, getRoles, getTargets, downloadReportFile, isEngineOutage } from '../services/api';
@@ -290,6 +291,8 @@ export default function Reports() {
   const handleDownload = async (targetRunId, format) => {
     setExportMenu(null);
     if (!projectId) return;
+    const fmtLabel = EXPORT_FORMATS.find((item) => item.id === format)?.label || format.toUpperCase();
+    const toastId = toast.loading(`Downloading ${fmtLabel}…`);
     setBusy(`dl:${targetRunId || (targetScope ? 'target' : 'project')}:${format}`);
     setActionOutage(null);
     lastActionRef.current = () => handleDownload(targetRunId, format);
@@ -304,7 +307,7 @@ export default function Reports() {
           format: 'pdf',
           ai: ai || undefined,
         });
-        toast.success(`Downloaded ${filename}`);
+        toast.success(`Downloaded ${filename}`, { id: toastId });
       } else {
         const r = await getReport({
           project_id: projectId,
@@ -324,9 +327,10 @@ export default function Reports() {
           html: 'text/html', md: 'text/markdown', json: 'application/json', sarif: 'application/sarif+json',
         }[format] || 'text/plain';
         downloadText(filename, r.content, mime);
-        toast.success(`Downloaded ${filename}`);
+        toast.success(`Downloaded ${filename}`, { id: toastId });
       }
     } catch (e) {
+      toast.error(e.message || `Failed to export ${fmtLabel}`, { id: toastId });
       setActionOutage(e);
     } finally {
       setBusy('');
@@ -351,12 +355,21 @@ export default function Reports() {
   };
 
   const previewOpen = Boolean(html);
+  const isBusyPreview = busy.startsWith('preview:');
+  const isBusyDownload = busy.startsWith('dl:');
+  const busyFormatId = isBusyDownload ? busy.split(':')[2] : '';
+  const busyFormatLabel = EXPORT_FORMATS.find((item) => item.id === busyFormatId)?.label || busyFormatId.toUpperCase();
+  const busyStatusText = isBusyPreview
+    ? 'Generating report preview…'
+    : isBusyDownload
+      ? `Downloading ${busyFormatLabel} in progress…`
+      : '';
 
   return (
     <div>
       {/* Compact Header Action Bar */}
-      <div className="scans-action-bar">
-        <div className="row" style={{ gap: 10 }}>
+      <div className="reports-toolbar">
+        <div className="reports-toolbar-controls">
           <ProjectPicker disabled={Boolean(queryRunId)} />
           {projectId && (
             <Select
@@ -377,7 +390,7 @@ export default function Reports() {
           {projectId && targets.length > 0 && (
             <Select
               compact
-              style={{ width: 220 }}
+              style={{ width: 215 }}
               value={targetScope}
               aria-label="Report target scope"
               title="Scope the preview and export to one target's latest scan"
@@ -401,7 +414,7 @@ export default function Reports() {
                 alignItems: 'center',
                 gap: 6,
                 padding: '6px 12px',
-                borderRadius: 10,
+                borderRadius: 8,
                 opacity: writer ? 1 : 0.45,
                 cursor: writer ? 'pointer' : 'not-allowed',
               }}
@@ -413,8 +426,8 @@ export default function Reports() {
           )}
         </div>
 
-        {projectId && runs.length > 0 && (
-          <div className="row" style={{ gap: 8 }}>
+        {projectId && runs.length > 0 && !previewOpen && (
+          <div className="reports-toolbar-actions">
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -423,7 +436,8 @@ export default function Reports() {
                 ? `Target Report — ${targets.find((t) => t.id === targetScope)?.name || targetScope}`
                 : 'Full Project Report')}
             >
-              <FiEye /> {busy === 'preview:target' ? 'Loading…' : busy === 'preview:project' ? 'Loading…'
+              {(busy === 'preview:target' || busy === 'preview:project') ? <FiLoader className="spin" /> : <FiEye />}
+              {(busy === 'preview:target' || busy === 'preview:project') ? 'Generating preview…'
                 : targetScope ? 'Preview Target Report' : 'Preview Project Report'}
             </button>
             <button
@@ -433,11 +447,21 @@ export default function Reports() {
               disabled={!!busy}
               onClick={(e) => toggleExportMenu('project', e)}
             >
-              <FiDownload /> {targetScope ? 'Export Target' : 'Export Project'} <FiChevronDown size={13} />
+              {busy.startsWith('dl:project:') || busy.startsWith('dl:target:') ? <FiLoader className="spin" /> : <FiDownload />}
+              {busy.startsWith('dl:project:') || busy.startsWith('dl:target:')
+                ? `Downloading ${busyFormatLabel}…`
+                : targetScope ? 'Export Target' : 'Export Project'} <FiChevronDown size={13} />
             </button>
           </div>
         )}
       </div>
+
+      {busyStatusText && (
+        <div className="reports-busy-bar" role="status" aria-live="polite">
+          <FiLoader className="spin" />
+          <span>{busyStatusText}</span>
+        </div>
+      )}
 
       <OutageNotice error={queryError} busy={queryPending} onRetry={() => setQueryRevision((value) => value + 1)} />
       <OutageNotice error={runsOutage} busy={loadingRuns} onRetry={() => setRunsRevision((value) => value + 1)} />
@@ -446,142 +470,165 @@ export default function Reports() {
 
       {!projectId && !queryRunId ? (
         <NoProject />
-      ) : (
-        <div className={previewOpen ? 'reports-split' : ''}>
-          {/* Scanned Targets List */}
-          <div className="card">
-            <div className="card-header">
-              <span><FiFileText /> Scanned Targets</span>
-              <span className="muted small">{queryError ? 'Requested run unavailable' : queryWaiting ? 'Resolving requested run…' : `${runs.length} scan${runs.length === 1 ? '' : 's'}`}</span>
+      ) : previewOpen ? (
+        <div className="reports-preview-full">
+          <div className="reports-preview-head">
+            <div className="row" style={{ gap: 10, minWidth: 0 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => { setHtml(''); setPreviewLabel(''); }}
+              >
+                <FiArrowLeft /> Back
+              </button>
+              <span style={{ fontWeight: 500, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {previewLabel || 'Report Preview'}
+              </span>
             </div>
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Target</th>
-                    {!previewOpen && <th>Mode &amp; Depth</th>}
-                    <th>Status</th>
-                    <th>Findings</th>
-                    {!previewOpen && <th>Completed</th>}
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(loadingRuns || queryWaiting) && !queryError && (
-                    <tr><td colSpan={previewOpen ? 4 : 6} className="empty-inline">{queryRunId ? `Resolving requested run ${queryRunId}…` : 'Loading scanned targets…'}</td></tr>
-                  )}
-                  {queryError && (
-                    <tr><td colSpan={previewOpen ? 4 : 6} className="empty-inline">Requested run {queryRunId} is unavailable. Retry above; no other run has been substituted.</td></tr>
-                  )}
-                  {!loadingRuns && !queryWaiting && !queryError && !runs.length && !runsOutage && (
-                    <tr>
-                      <td colSpan={previewOpen ? 4 : 6} className="empty-inline">
-                        No completed scans in this project yet.{' '}
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-xs"
-                          style={{ marginLeft: 8 }}
-                          onClick={() => navigate('/scans/new')}
-                        >
-                          <FiPlus /> New Scan
-                        </button>
-                      </td>
-                    </tr>
-                  )}
-                  {!loadingRuns && runs.map((r) => {
-                    const isPreviewing = previewOpen && previewRunId === r.id;
-                    return (
-                      <tr
-                        key={r.id}
-                        style={isPreviewing ? { background: 'rgba(255, 80, 24, 0.08)' } : undefined}
-                      >
-                        <td>
-                          <div style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                            {r.target_name || r.target_id || 'Unnamed target'}
-                          </div>
-                          <div className="muted small">
-                            {TYPE_LABELS[r.target_type] || r.target_type || 'Unknown target type'}
-                            {previewOpen ? ` · ${fmtTime(r.completed_at || r.started_at)}` : ''}
-                          </div>
-                        </td>
-                        {!previewOpen && (
-                          <td className="small muted">
-                            {MODE_LABEL[r.audit_mode] || 'Grey-box'} ·{' '}
-                            <span style={{ textTransform: 'capitalize' }}>{r.options?.depth || 'standard'}</span>
-                          </td>
-                        )}
-                        <td><RunStatus value={r.status} /></td>
-                        <td>
-                          <span
-                            style={{ fontWeight: 600, color: r.summary?.findings ? '#f87171' : 'var(--text-secondary)' }}
-                            title={r.summary?.findings != null ? undefined : 'Finding summary unavailable; this is not a zero-finding result.'}
-                          >
-                            {r.summary?.findings ?? '—'}
-                          </span>
-                        </td>
-                        {!previewOpen && (
-                          <td className="small muted">{fmtTime(r.completed_at || r.started_at)}</td>
-                        )}
-                        <td>
-                          <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-xs"
-                              disabled={!!busy}
-                              onClick={() => openPreview(r.id, r.target_name || 'Scan Report')}
-                            >
-                              <FiEye /> {busy === `preview:${r.id}` ? '…' : 'Preview'}
-                            </button>
-                            <button
-                              type="button"
-                              data-export-trigger={r.id}
-                              className="btn btn-secondary btn-xs"
-                              disabled={!!busy}
-                              onClick={(e) => toggleExportMenu(r.id, e)}
-                            >
-                              <FiDownload /> Export <FiChevronDown size={11} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="row" style={{ gap: 8, flexShrink: 0 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!!busy}
+                onClick={() => handleDownload(previewRunId, 'pdf')}
+              >
+                {busy === `dl:${previewRunId || (targetScope ? 'target' : 'project')}:pdf` ? <FiLoader className="spin" /> : <FiDownload />}
+                {busy === `dl:${previewRunId || (targetScope ? 'target' : 'project')}:pdf` ? 'Downloading PDF…' : 'Download PDF'}
+              </button>
+              <button
+                type="button"
+                data-export-trigger="preview-export"
+                className="btn btn-secondary btn-sm"
+                disabled={!!busy}
+                onClick={(e) => toggleExportMenu(previewRunId || 'project', e)}
+              >
+                Export <FiChevronDown size={12} />
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handlePrint}>
+                <FiPrinter /> Print
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => { setHtml(''); setPreviewLabel(''); }}
+                title="Close preview"
+              >
+                <FiX /> Close
+              </button>
             </div>
           </div>
-
-          {/* Right Panel: Vertical Portrait Document Preview (shown ONLY when clicking Preview) */}
-          {previewOpen && (
-            <div className="card reports-preview-card">
-              <div className="card-header">
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  <FiFileText /> {previewLabel || 'Report Preview'}
-                </span>
-                <div className="row" style={{ gap: 6, flexShrink: 0 }}>
-                  <button type="button" className="btn btn-secondary btn-xs" onClick={handlePrint}>
-                    <FiPrinter /> Print / PDF
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={() => { setHtml(''); setPreviewLabel(''); }}
-                    title="Close preview"
-                  >
-                    <FiX /> Close
-                  </button>
-                </div>
+          <div className="reports-preview-canvas">
+            {isBusyPreview && (
+              <div className="reports-preview-overlay" role="status">
+                <FiLoader className="spin" />
+                <span>Generating report preview…</span>
               </div>
-              {/* sandbox without allow-scripts: target output in the report can never execute */}
-              <iframe
-                ref={frameRef}
-                title="Audit Report Preview"
-                className="report-frame"
-                sandbox="allow-same-origin allow-modals"
-                srcDoc={html}
-              />
-            </div>
-          )}
+            )}
+            {/* sandbox without allow-scripts: target output in the report can never execute */}
+            <iframe
+              ref={frameRef}
+              title="Audit Report Preview"
+              className="report-frame"
+              sandbox="allow-same-origin allow-modals"
+              srcDoc={html}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="card">
+          <div className="card-header">
+            <span><FiFileText /> Scanned Targets</span>
+            <span className="muted small">{queryError ? 'Requested run unavailable' : queryWaiting ? 'Resolving requested run…' : `${runs.length} scan${runs.length === 1 ? '' : 's'}`}</span>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Target</th>
+                  <th>Type</th>
+                  <th>Mode &amp; Depth</th>
+                  <th>Status</th>
+                  <th>Findings</th>
+                  <th>Completed</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(loadingRuns || queryWaiting) && !queryError && (
+                  <tr><td colSpan={7} className="empty-inline">{queryRunId ? `Resolving requested run ${queryRunId}…` : 'Loading scanned targets…'}</td></tr>
+                )}
+                {queryError && (
+                  <tr><td colSpan={7} className="empty-inline">Requested run {queryRunId} is unavailable. Retry above; no other run has been substituted.</td></tr>
+                )}
+                {!loadingRuns && !queryWaiting && !queryError && !runs.length && !runsOutage && (
+                  <tr>
+                    <td colSpan={7} className="empty-inline">
+                      No completed scans in this project yet.{' '}
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-xs"
+                        style={{ marginLeft: 8 }}
+                        onClick={() => navigate('/scans/new')}
+                      >
+                        <FiPlus /> New Scan
+                      </button>
+                    </td>
+                  </tr>
+                )}
+                {!loadingRuns && runs.map((r) => {
+                  const rowPreviewBusy = busy === `preview:${r.id}`;
+                  const rowDownloadBusy = busy.startsWith(`dl:${r.id}:`);
+                  return (
+                    <tr key={r.id}>
+                      <td style={{ color: 'var(--text-primary)', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                        {r.target_name || r.target_id || 'Unnamed target'}
+                      </td>
+                      <td className="small muted" style={{ whiteSpace: 'nowrap' }}>
+                        {TYPE_LABELS[r.target_type] || r.target_type || 'Unknown target type'}
+                      </td>
+                      <td className="small muted" style={{ whiteSpace: 'nowrap' }}>
+                        {MODE_LABEL[r.audit_mode] || 'Grey-box'} ·{' '}
+                        <span style={{ textTransform: 'capitalize' }}>{r.options?.depth || 'standard'}</span>
+                      </td>
+                      <td><RunStatus value={r.status} gaps={r.summary?.assessment_gaps} /></td>
+                      <td>
+                        <span
+                          style={{ fontWeight: 500, color: r.summary?.findings ? '#ff7d3b' : 'var(--text-secondary)' }}
+                          title={r.summary?.findings != null ? undefined : 'Finding summary unavailable; this is not a zero-finding result.'}
+                        >
+                          {r.summary?.findings ?? '—'}
+                        </span>
+                      </td>
+                      <td className="small muted" style={{ whiteSpace: 'nowrap' }}>{fmtTime(r.completed_at || r.started_at)}</td>
+                      <td>
+                        <div className="row" style={{ justifyContent: 'flex-end', gap: 8, flexWrap: 'nowrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={!!busy}
+                            onClick={() => openPreview(r.id, r.target_name || 'Scan Report')}
+                          >
+                            {rowPreviewBusy ? <FiLoader className="spin" /> : <FiEye />}
+                            {rowPreviewBusy ? 'Loading…' : 'Preview'}
+                          </button>
+                          <button
+                            type="button"
+                            data-export-trigger={r.id}
+                            className="btn btn-secondary btn-sm"
+                            disabled={!!busy}
+                            onClick={(e) => toggleExportMenu(r.id, e)}
+                          >
+                            {rowDownloadBusy ? <FiLoader className="spin" /> : <FiDownload />}
+                            {rowDownloadBusy ? 'Downloading…' : 'Export'} <FiChevronDown size={11} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

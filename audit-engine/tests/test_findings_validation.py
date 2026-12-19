@@ -87,10 +87,10 @@ class FindingValidationTests(unittest.TestCase):
         self.store.insert("attempts", attempt(method, review))
         return findings_mod.build_test_finding("proj_1", self.target, "run_1", "TEST-1")
 
-    def test_judge_only_is_confirmed_open(self):
+    def test_judge_only_is_provisional(self):
         finding = self.build("judge")
         self.assertEqual(finding["status"], "open")
-        self.assertEqual(finding["validation_status"], "confirmed")
+        self.assertEqual(finding["validation_status"], "unconfirmed")
         self.assertEqual(finding["verification"]["method"], "judge")
 
     def test_deterministic_proof_is_confirmed(self):
@@ -113,14 +113,14 @@ class FindingValidationTests(unittest.TestCase):
         self.assertEqual(finding["retest_status"], "not_run")
         self.assertIn("never inferred", finding["risk_rationale"])
 
-    def test_judge_assisted_check_is_confirmed_open(self):
+    def test_judge_assisted_check_is_provisional(self):
         check = {
             "id": "chk_1", "check_id": "API-1", "title": "Judge check", "category": "API01",
             "severity": "medium", "status": "fail", "evidence_sha256": "hash",
             "evidence": {"judge": {"verdict": "vulnerable", "confidence": 0.9, "model": "fixture"}},
         }
         finding = findings_mod.build_check_finding("proj_1", self.target, "run_1", check)
-        self.assertEqual(finding["validation_status"], "confirmed")
+        self.assertEqual(finding["validation_status"], "unconfirmed")
         self.assertEqual(finding["status"], "open")
 
     def test_existing_remediation_owner_survives_retest_regression(self):

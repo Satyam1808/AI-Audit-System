@@ -631,8 +631,8 @@ export default function AgentsSkills() {
     <div>
       <div className="page-title-row">
         <div>
-          <h2><FiCpu /> Agents, Skill Files & Tools</h2>
-          <p>Zero-hardcoding orchestrator configuration: customize every AI agent, system prompt, model, SKILL.md methodology file, tool permission, and external scanner plugin live.</p>
+          <h2><FiCpu /> Agents, Skill Files &amp; Tools</h2>
+          <p>Configure audit agents, prompts, skill files, and execution tools.</p>
         </div>
         <div className="row">
           <button className="btn btn-ghost" onClick={loadActive}><FiRefreshCw /> Refresh</button>

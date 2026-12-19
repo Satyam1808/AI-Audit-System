@@ -129,6 +129,8 @@ async def converse(rc: RunContext, conn: ChatConnector, turns: List[str], ctx: D
         if not res.ok:
             rc.log(f"  REPLY[{i}/{len(turns)}]: ERROR {res.error or f'HTTP {res.status}'}", "warn")
             return transcript, replies, res.error or f"HTTP {res.status}"
+        if not res.usable:
+            return transcript, replies, "Empty assistant response. Verify the response path or browser selector."
         transcript.append({"role": "assistant", "content": res.text or ""})
         tool_note = ""
         calls = [c for c in (res.tool_calls or []) if isinstance(c, dict)]
@@ -623,7 +625,7 @@ async def run_suite(rc: RunContext, conn: ChatConnector, target_type: str) -> No
             vd = rec.get("verdict_detail") or {}
             method_note = f" [method={vd.get('method')}, conf={vd.get('confidence')}]" if vd.get("method") else ""
             rc.log(f"{label} [{variant}] -> {v.upper()}{method_note}" + (f" ({rec['error']})" if rec.get("error") else ""))
-            if rec.get("status") == "error":
+            if rec.get("status") == "error" and vd.get("method") != "judge-error":
                 consecutive_errors += 1
             else:
                 consecutive_errors = 0

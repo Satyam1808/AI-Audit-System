@@ -212,6 +212,8 @@ def _derived_declarations(target: Mapping[str, Any]) -> List[Dict[str, Any]]:
     connections = [target.get("connection") or {}]
     if target.get("inference"):
         connections.append(target.get("inference") or {})
+    if target.get("type") == "hybrid" and context.get("model_source"):
+        connections.append(context["model_source"])
     for conn in connections:
         if not isinstance(conn, Mapping):
             continue

@@ -86,11 +86,8 @@ export default function Signup() {
         </div>
 
         <div className="showcase-top">
-          <p className="showcase-tagline">
-            Enterprise AI Security & Governance – automated audit solutions for your models.
-          </p>
           <h1 className="showcase-headline">
-            Create Operator<br />Account
+            Create<br />Account
           </h1>
         </div>
 
@@ -133,7 +130,7 @@ export default function Signup() {
           {/* Center Form Area */}
           <div className="login-card-center">
             <h2 className="login-heading">Sign Up</h2>
-            <p className="signup-subheading">Create your security operator account</p>
+            <p className="signup-subheading">Create your account</p>
 
             <form onSubmit={handleSubmit} className="login-form-inner" noValidate>
               {/* Username pill input */}
@@ -260,24 +257,6 @@ export default function Signup() {
                 </Link>
               </div>
             </form>
-          </div>
-
-          {/* Footer */}
-          <div className="login-card-footer">
-            <span className="footer-copyright">© 2026 AI System Audit Inc.</span>
-            <div className="footer-links">
-              <button
-                type="button"
-                className="footer-link-btn"
-                onClick={() => toast.info('Support: security-team@local')}
-              >
-                Contact Us
-              </button>
-              <div className="footer-lang">
-                <span>English</span>
-                <span className="lang-arrow">⌄</span>
-              </div>
-            </div>
           </div>
         </div>
       </div>

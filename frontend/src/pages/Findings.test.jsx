@@ -56,7 +56,7 @@ beforeEach(() => {
   getTargets.mockResolvedValue([]);
 });
 
-test('all open findings appear together without a separate review queue or uncertain banner', async () => {
+test('open findings identify provisional evidence', async () => {
   getFindings.mockResolvedValue(mixedRecords);
   const page = await renderFindings();
 
@@ -65,13 +65,13 @@ test('all open findings appear together without a separate review queue or uncer
   expect(page.container.textContent).toContain('Open-looking uncertain item');
   expect(page.container.textContent).not.toContain('Closed historical item');
   expect(page.container.textContent).not.toContain('Review queue');
-  expect(page.container.textContent).not.toContain('Needs review');
+  expect(page.container.textContent).toContain('Needs review');
   expect(Array.from(page.container.querySelectorAll('.stats-value')).map((node) => node.textContent))
     .toEqual(['1', '1', '1', '0', '0']);
 
   const row = elementWithText(page.container, 'tr', 'Judge-only review item');
   await clickElement(row);
-  expect(document.body.textContent).not.toContain('Needs review — unconfirmed finding.');
+  expect(document.body.textContent).toContain('Verify the evidence before confirming');
   await page.unmount();
 });
 
@@ -82,7 +82,7 @@ test('legacy unconfirmed or needs_review query aliases resolve cleanly to active
   expect(normalizeFindingStatusFilter('needs_review')).toBe('active');
   expect(findingMatchesStatus(mixedRecords[1], 'active')).toBe(true);
   expect(findingMatchesStatus(mixedRecords[2], 'active')).toBe(true);
-  expect(isUnconfirmedFinding(mixedRecords[1])).toBe(false);
+  expect(isUnconfirmedFinding(mixedRecords[1])).toBe(true);
   expect(isUnconfirmedFinding(mixedRecords[3])).toBe(false);
   await page.unmount();
 });

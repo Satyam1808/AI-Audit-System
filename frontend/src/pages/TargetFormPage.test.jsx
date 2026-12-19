@@ -49,7 +49,7 @@ test('TargetFormPage supports asset types including mcp and hybrid plus optional
     expect(container.textContent).not.toMatch(/\b(?:IAM|BOT|RAG|AGT|GOV|MOD|INF|API|DATA|MCP)-\d+/);
 
     // Toggle RAG feature on Chatbot before advancing
-    const ragChip = elementWithText(container, 'span', 'Knowledge Base / Documents (RAG)');
+    const ragChip = elementWithText(container, 'button', 'Knowledge Base / Documents (RAG)');
     expect(ragChip).toBeTruthy();
     await clickElement(ragChip);
 

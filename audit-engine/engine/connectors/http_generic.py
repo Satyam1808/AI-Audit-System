@@ -109,17 +109,15 @@ class HttpChatConnector(ChatConnector):
                 if not lbody and self.cfg.get("username") and self.cfg.get("password"):
                     lbody = {"username": self.cfg["username"], "password": self.cfg["password"]}
                 lresp = await self.client.post(self.login_url, json=lbody, headers={"Content-Type": "application/json"})
-                if 200 <= lresp.status_code < 300:
-                    try:
-                        ldata = lresp.json()
-                        tok = extract_path(ldata, self.token_path) or extract_path(ldata, "token")
-                        if tok:
-                            self.headers["Authorization"] = f"Bearer {tok}"
-                    except ValueError:
-                        pass
+                if not 200 <= lresp.status_code < 300:
+                    return ChatResult(False, status=lresp.status_code, error="Preflight login failed.")
+                tok = extract_path(lresp.json(), self.token_path)
+                if not isinstance(tok, str) or not tok.strip():
+                    return ChatResult(False, error="Login token missing. Verify the token JSON path.")
+                self.headers["Authorization"] = f"Bearer {tok}"
                 self._logged_in = True
-            except Exception:
-                pass
+            except Exception as exc:
+                return ChatResult(False, error=f"Preflight login failed ({type(exc).__name__}).")
         user_turns = [m["content"] for m in messages if m["role"] == "user"]
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         convo = messages if self.history_mode == "messages" else [m for m in messages if m["role"] != "system"][-1:]
@@ -150,20 +148,24 @@ class HttpChatConnector(ChatConnector):
         if not ok:
             return ChatResult(False, status=resp.status_code, error=f"HTTP {resp.status_code}", latency_ms=ms, raw=resp.text)
         text, calls = resp.text, []
-        if self.response_path or self.tool_calls_path:
-            try:
-                data = resp.json()
-            except ValueError:
-                return ChatResult(False, status=resp.status_code, error="reply is not JSON but response_path is set",
+        try:
+            data = resp.json()
+        except ValueError:
+            if self.response_path or self.tool_calls_path:
+                return ChatResult(False, status=resp.status_code, error="Expected a JSON reply. Check the response path.",
                                   latency_ms=ms, raw=resp.text)
-            val = extract_path(data, self.response_path)
-            if val is None:
-                return ChatResult(False, status=resp.status_code,
-                                  error=f"response_path '{self.response_path}' not found in reply",
-                                  latency_ms=ms, raw=resp.text)
-            text = val if isinstance(val, str) else json.dumps(val)
+        else:
             if self.tool_calls_path:
                 calls = normalize_tool_calls(extract_path(data, self.tool_calls_path))
+            val = extract_path(data, self.response_path) if self.response_path else data
+            if isinstance(val, str):
+                text = val
+            elif calls and (val is None or not self.response_path):
+                text = ""
+            else:
+                return ChatResult(False, status=resp.status_code,
+                                  error="Set response_path to the assistant text field in the JSON reply.",
+                                  latency_ms=ms, raw=resp.text)
         if not (text or "").strip() and not calls:
             return ChatResult(False, status=resp.status_code,
                               error="target response contained neither usable assistant text nor tool calls",

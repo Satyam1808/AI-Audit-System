@@ -203,6 +203,8 @@ class RunContext:
                      for r in replies],
             "captured_at": now_iso(),
         }
+        if verdict.get("verdict") == "error" and status == "completed":
+            status, error = "error", verdict.get("rationale") or "Attempt evaluation failed."
         doc = {
             "id": new_id("att_"),
             "run_id": self.run_id,
@@ -269,6 +271,8 @@ class RunContext:
             check.setdefault("validation_status", "unconfirmed" if (check.get("evidence") or {}).get("judge") else "confirmed")
             check.setdefault("confidence", 0.9)
         self.check_results.append(check)
+        if check.get("derived") or (check.get("checklist_id") and check["status"] == "not_tested"):
+            return check
         cat = check.get("category") or "OTHER"
         c = self.cov(cat, check.get("category_name", ""))
         c["tests_run"] += 1 if check["status"] in ("fail", "pass") else 0

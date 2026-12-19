@@ -25,8 +25,7 @@ export default function ChatTest() {
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      content:
-        '🛡️ **AI Audit LLM Testing Console Ready.**\nSelect an active LLM provider from the left panel and send test prompts, payload evaluations, or security queries.',
+      content: 'Select an LLM provider from the left panel to send test prompts.',
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);

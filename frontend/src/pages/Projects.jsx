@@ -240,45 +240,56 @@ export default function Projects() {
           <table className="table">
             <thead>
               <tr>
-                <th>Project</th><th>Run Policy</th><th>Scope Filter</th><th>Targets</th><th>Scans</th><th>Open findings</th><th />
+                <th>Project</th>
+                <th>Run Policy</th>
+                <th>Authorisation</th>
+                <th>Scope Filter</th>
+                <th>Targets</th>
+                <th>Scans</th>
+                <th>Open Findings</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={7} className="muted">Loading…</td></tr>}
+              {loading && <tr><td colSpan={8} className="muted">Loading…</td></tr>}
               {!loading && !projects.length && (
-                <tr><td colSpan={7} className="empty-inline">No projects yet. Create one to start auditing.</td></tr>
+                <tr><td colSpan={8} className="empty-inline">No projects yet. Create one to start auditing.</td></tr>
               )}
               {projects.map((p) => (
                 <tr key={p.id} className="clickable" onClick={() => { setProjectId(p.id); navigate('/targets'); }}>
-                  <td>
-                    <div style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
-                      {p.name} {projectId === p.id && <span className="badge badge-cyan">selected</span>}
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                      <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{p.name}</span>
+                      {projectId === p.id && <span className="badge badge-cyan">selected</span>}
                     </div>
-                    <div className="muted small">{p.client || '—'} · created {fmtTime(p.created_at)}</div>
+                    <div className="muted small" style={{ marginTop: 2 }}>{p.client ? `${p.client} · ` : ''}{fmtTime(p.created_at)}</div>
                   </td>
-                  <td className="small">
-                    {p.roe?.max_rps ?? 2} req/s · {p.budget_usd > 0 ? `$${p.budget_usd} cap` : 'No budget cap'}
+                  <td className="small" style={{ whiteSpace: 'nowrap' }}>
+                    <div>{p.roe?.max_rps ?? 2} req/s</div>
+                    <div className="muted">{p.budget_usd > 0 ? `$${p.budget_usd} cap` : 'No budget cap'}</div>
                   </td>
-                  <td className="small">
+                  <td className="small" style={{ whiteSpace: 'nowrap' }}>
                     {p.authorization?.confirmed
                       ? <span className="badge badge-green">Authorised: {p.authorization.authorized_by || 'unnamed'}</span>
-                      : <span className="badge badge-error">Not authorised — edit to enable scans</span>}
+                      : <span className="badge badge-error">Not authorised</span>}
                   </td>
-                  <td className="mono small">{(p.roe?.allowed_targets || []).slice(0, 3).join(', ') || 'No allowed targets — edit to enable scans'}</td>
-                  <td>{p.target_count}</td>
-                  <td>{p.run_count}</td>
-                  <td style={{ minWidth: 160 }}>
-                    <div className="row small"><b style={{ color: 'var(--text-primary)' }}>{p.open_findings}</b></div>
+                  <td className="mono small" style={{ maxWidth: 260, whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                    {(p.roe?.allowed_targets || []).slice(0, 3).join(', ') || 'No allowed targets'}
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{p.target_count}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{p.run_count}</td>
+                  <td style={{ minWidth: 140 }}>
+                    <div className="small" style={{ fontWeight: 500, color: 'var(--text-primary)', marginBottom: 4 }}>{p.open_findings}</div>
                     <SevBar counts={p.open_by_severity} />
                   </td>
-                  <td onClick={(e) => e.stopPropagation()}>
-                    <div className="row" style={{ justifyContent: 'flex-end' }}>
-                      <button className="btn btn-ghost btn-xs" title="Export YAML Profile" onClick={async () => {
+                  <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
+                    <div className="row" style={{ justifyContent: 'flex-end', gap: 6, flexWrap: 'nowrap' }}>
+                      <button className="btn btn-ghost btn-xs" title="Export YAML Profile" aria-label="Export YAML Profile" onClick={async () => {
                         try { const r = await exportProjectProfile(p.id, 'yaml'); downloadText(r.filename, r.content, r.mime); }
                         catch (e) { toast.error(e.message); }
                       }}><FiDownload /></button>
                       <button className="btn btn-ghost btn-xs" onClick={() => setEditing(p)}><FiEdit2 /> Edit</button>
-                      <button className="btn btn-danger btn-xs" onClick={() => setConfirmDel(p)}><FiTrash2 /></button>
+                      <button className="btn btn-danger btn-xs" title="Delete project" aria-label="Delete project" onClick={() => setConfirmDel(p)}><FiTrash2 /></button>
                     </div>
                   </td>
                 </tr>

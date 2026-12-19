@@ -258,12 +258,12 @@ class ReportPostureTests(unittest.TestCase):
         }
         self.add_run(tests=tests, coverage=coverage)
         data = report.collect("project-1", "run-1")
-        self.assertEqual(data["assessment"]["status"], "complete")
+        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
         self.assertEqual(data["assessment"]["untested_categories"], ["Y"])
-        self.assertEqual(report.posture(data), "No open findings in the tested scope")
+        self.assertEqual(report.posture(data), "Incomplete coverage")
         self.assertEqual(self.only_framework(data)["controls"][0]["status"], "not_tested")
 
-    def test_legacy_unconfirmed_finding_is_treated_as_open_and_not_clean(self):
+    def test_legacy_unconfirmed_finding_is_provisional(self):
         test = test_definition()
         self.add_run(tests=[test], coverage={"X": coverage_for(test, resisted=False)})
         self.add_finding(
@@ -271,15 +271,15 @@ class ReportPostureTests(unittest.TestCase):
             status="unconfirmed", validation="unconfirmed", finding_id="finding-unconfirmed",
         )
         data = report.collect("project-1", "run-1")
-        self.assertEqual(len(data["open_findings"]), 1)
-        self.assertEqual(data["unconfirmed_findings"], [])
-        self.assertEqual(dict(data["severity_counts"]), {"high": 1})
-        self.assertEqual(dict(data["unconfirmed_severity_counts"]), {})
-        self.assertEqual(data["assessment"]["status"], "complete")
+        self.assertEqual(len(data["open_findings"]), 0)
+        self.assertEqual(len(data["unconfirmed_findings"]), 1)
+        self.assertEqual(dict(data["severity_counts"]), {})
+        self.assertEqual(dict(data["unconfirmed_severity_counts"]), {"high": 1})
+        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
         control = self.only_framework(data)["controls"][0]
-        self.assertEqual(control["status"], "gap")
-        self.assertEqual(control["findings"], ["finding-unconfirmed"])
-        self.assertEqual(control["unconfirmed_findings"], [])
+        self.assertEqual(control["status"], "needs_review")
+        self.assertEqual(control["findings"], [])
+        self.assertEqual(control["unconfirmed_findings"], ["finding-unconfirmed"])
 
     def test_newer_failed_run_cannot_hide_behind_older_clean_run(self):
         self.add_run("run-old", created_at="2026-01-01T00:00:00+00:00", snapshot_id="old")

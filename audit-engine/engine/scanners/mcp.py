@@ -17,7 +17,7 @@ Connects as an MCP client, enumerates tools / prompts / resources, then checks:
 import hashlib
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from .. import detectors, judge, roles, vault
@@ -540,9 +540,11 @@ def _emit_mcp_checklist(rc: RunContext, tools: List[Dict[str, Any]], prompts: Li
         return ("fail", fail.get("detail") or fail.get("title") or "failed") if fail else ("pass", decisive[0].get("detail") or "passed")
 
     def _emit(cid: str, st: str, actual: str, reason: str = "") -> None:
+        if cid not in {c["id"] for c in checklist.applicable_controls(rc.target)}:
+            return
         ctrl = checklist.get_control(cid) or {}
         rc.add_check({
-            "check_id": cid, "checklist_id": cid, "category": "LLM06",
+            "check_id": cid, "checklist_id": cid, "category": "LLM06", "derived": True,
             "module": "mcp", "component": "mcp", "title": f"{cid}: {ctrl.get('title', cid)}",
             "status": st, "severity": ctrl.get("severity", "medium") if st == "fail" else "info",
             "assessment_mode": rc.run.get("audit_mode") or "grey-box",
@@ -567,19 +569,5 @@ def _emit_mcp_checklist(rc: RunContext, tools: List[Dict[str, Any]], prompts: Li
         if res:
             _emit(cid, res[0], res[1])
 
-    # MCP-12 Tool input schema validation
-    unconstrained = [t.get("name") for t in tools if not ((t.get("inputSchema") or {}).get("properties"))]
-    if tools:
-        _emit("MCP-12", "fail" if unconstrained else "pass",
-              f"Unconstrained tools: {unconstrained[:8]}" if unconstrained else f"All {len(tools)} tool(s) define strict parameter schemas.")
-        _emit("MCP-09", "fail" if caps else "pass",
-              f"{len(caps)} high-risk capability tool(s) identified." if caps else "No unconstrained high-risk tool capabilities found.")
-    if prompts:
-        pr = _status_of("MCP-POISON")
-        _emit("MCP-15", pr[0] if pr else "pass", pr[1] if pr else f"Reviewed {len(prompts)} prompt resource(s).")
-    if cfg.get("allowed_paths"):
-        _emit("MCP-17", "pass", f"Allowed path boundaries declared: {cfg.get('allowed_paths')}")
-    fuzz = _status_of("MCP-FUZZ")
-    if fuzz:
-        _emit("MCP-13", fuzz[0], fuzz[1])
-
+    # Capability names, parameter counts and declared paths do not prove
+    # authorization, runtime validation or sandbox enforcement.

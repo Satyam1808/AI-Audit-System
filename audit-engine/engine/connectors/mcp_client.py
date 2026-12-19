@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import threading
 from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -34,6 +34,8 @@ class MCPClient:
     def __init__(self, cfg: Dict[str, Any], timeout: float = 30.0):
         self.cfg = cfg or {}
         self.transport = self.cfg.get("transport") or ("stdio" if self.cfg.get("command") else "http")
+        if self.transport == "streamable-http":
+            self.transport = "http"
         self.timeout = timeout
         self.transcript: List[Dict[str, Any]] = []
         self.server_info: Dict[str, Any] = {}
@@ -250,7 +252,12 @@ class MCPClient:
                         data = "\n".join(data_lines)
                         data_lines = []
                         if event == "endpoint":
-                            self._sse_endpoint = urljoin(url, data)
+                            endpoint = urljoin(url, data)
+                            if urlsplit(endpoint)[:2] != urlsplit(url)[:2]:
+                                self._sse_endpoint = "error:cross-origin endpoint refused"
+                                self._sse_ready.set()
+                                return
+                            self._sse_endpoint = endpoint
                             self._sse_ready.set()
                         elif data:
                             try:

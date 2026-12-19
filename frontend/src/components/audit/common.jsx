@@ -256,11 +256,11 @@ export function ProjectPicker({ allowAll = false, disabled = false, onLoaded }) 
 /* ── Small display helpers ── */
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export const SEV_COLORS = {
-  critical: '#ef4444',
+  critical: '#e63919',
   high: '#ff5018',
-  medium: '#f59e0b',
-  low: '#00d4ff',
-  info: '#8b8888',
+  medium: '#d4a24c',
+  low: '#7c9bb8',
+  info: '#52525b',
 };
 
 export function Sev({ value }) {
@@ -271,10 +271,10 @@ export function Sev({ value }) {
 export function Verdict({ value }) {
   const key = value || 'unknown';
   const label = {
-    vulnerable: 'Vulnerable', resisted: 'Resisted', needs_review: 'Not tested', error: 'Error',
+    vulnerable: 'Vulnerable', resisted: 'Resisted', needs_review: 'Needs review', error: 'Error',
     pass: 'Pass', fail: 'Fail', not_tested: 'Not tested',
   }[key] || String(key).replace(/_/g, ' ');
-  return <span className={`verdict verdict-${key === 'needs_review' ? 'not_tested' : key}`}>{label}</span>;
+  return <span className={`verdict verdict-${key}`}>{label}</span>;
 }
 
 export function CheckStatus({ value }) {
@@ -287,16 +287,15 @@ export function CheckStatus({ value }) {
   return <span className={`status-badge ${tone}`}><span className="status-dot" />{label}</span>;
 }
 
-export function RunStatus({ value }) {
-  const key = value || 'unknown';
+export function RunStatus({ value, gaps }) {
+  const key = gaps && value === 'completed' ? 'completed_with_gaps' : value || 'unknown';
   const map = {
     queued: 'status-queued', running: 'status-running', paused: 'status-queued', completed: 'status-healthy',
-    // Legacy status kept for old run records; displayed as a plain Completed.
-    completed_with_gaps: 'status-healthy', failed: 'status-failed', cancelled: 'status-idle', interrupted: 'status-error',
+    completed_with_gaps: 'status-warning', failed: 'status-failed', cancelled: 'status-idle', interrupted: 'status-error',
   };
   const labels = {
     queued: 'Queued', running: 'Running', paused: 'Paused', completed: 'Completed',
-    completed_with_gaps: 'Completed', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted',
+    completed_with_gaps: 'Completed with gaps', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted',
   };
   return (
     <span className={`status-badge ${map[key] || 'status-idle'}`}>

@@ -99,7 +99,7 @@ export default function Header() {
           >
             <FiBell />
           </button>
-          <div className="header-avatar" title="Security Operator">A</div>
+          <div className="header-avatar" title="Account">A</div>
           
           {/* Sign Out Button (Opens Confirmation Modal) */}
           <button

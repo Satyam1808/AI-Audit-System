@@ -147,9 +147,6 @@ def target_locations(target: Dict[str, Any]) -> List[str]:
         locs.append((c.get("browser") or {}).get("url", ""))
     elif kind == "provider":
         locs.append(f"provider:{c.get('provider_id')}")
-    elif kind == "mcp":
-        m = c.get("mcp") or {}
-        locs.append(m.get("url") if m.get("transport") in ("http", "sse") else f"cmd:{m.get('command', '')}")
     elif kind == "model_path":
         locs.append(os.path.expandvars(os.path.expanduser(c.get("model_path", ""))))
     elif not kind and c.get("model_path"):
@@ -166,11 +163,19 @@ def target_locations(target: Dict[str, Any]) -> List[str]:
             locs.append(repo_id)
         elif repo_id:
             locs.append(f"https://huggingface.co/{repo_id}")
+    if kind in ("browser", "http"):
+        locs.append((c.get(kind) or {}).get("login_url"))
+    mcp = c.get("mcp") or {}
+    if mcp.get("url"):
+        locs.append(mcp["url"])
+    if target.get("type") == "hybrid" and tctx.get("model_source"):
+        locs += target_locations({"connection": tctx["model_source"]})
     inf = target.get("inference") or {}
     if inf.get("kind"):
         locs += target_locations({"connection": inf})
     if (tctx.get("ingest") or {}).get("url"):
         locs.append(tctx["ingest"]["url"])
+        locs.append((tctx["ingest"].get("delete") or {}).get("url"))
     if (tctx.get("vector_db") or {}).get("url"):
         locs.append(tctx["vector_db"]["url"])
     if tctx.get("source_path"):
@@ -331,6 +336,11 @@ def check_run_allowed(project: Dict[str, Any], target: Dict[str, Any],
     if not ((roe.get("allowed_targets") or []) or []):
         return "No allowed targets are configured for this project. Add explicit allowed targets, or '*' only if " \
                "testing is authorised against any host."
+    connection = target.get("connection") or {}
+    mcp = connection.get("mcp") or {}
+    if target.get("type") == "mcp" or mcp:
+        if mcp.get("command") or mcp.get("transport", "http") not in ("http", "sse", "streamable-http") or not mcp.get("url"):
+            return "A hosted MCP URL is required. Local process launch is disabled."
     for loc in target_locations(target):
         concrete = [loc]
         if loc.startswith("provider:"):

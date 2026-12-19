@@ -73,26 +73,31 @@ beforeEach(() => {
   approvePlan.mockReset().mockResolvedValue({ run: { id: 'run-retest' } });
 });
 
-test('legacy completed_with_gaps renders as a plain Completed status', () => {
+test('legacy gaps remain visible', () => {
   const html = renderToStaticMarkup(<RunStatus value="completed_with_gaps" />);
-  expect(html).toContain('status-healthy');
+  expect(html).toContain('status-warning');
   expect(html).toContain('Completed');
-  expect(html).not.toContain('status-warning');
+  expect(html).toContain('Completed with gaps');
 });
 
-test('coverage status never resolves to needs_review or completed_with_gaps', () => {
+test('mixed evidence preserves partial coverage', () => {
   expect(resolveCoverageStatus({
     status: 'resisted',
     tests_run: 2,
     resisted: 1,
     not_tested: [{ test: 'CHECK-UNAVAILABLE', reason: 'Collector unavailable.' }],
-  })).toBe('resisted');
+  })).toBe('partial');
   expect(resolveCoverageStatus({
     status: 'resisted', tests_run: 2, resisted: 2, errors: 1, not_tested: [],
-  })).toBe('resisted');
+  })).toBe('partial');
   expect(resolveCoverageStatus({
     status: 'completed_with_gaps', tests_run: 1, resisted: 1, not_tested: [],
-  })).toBe('resisted');
+  })).toBe('partial');
+});
+
+test('request counts do not prove resistance', () => {
+  expect(resolveCoverageStatus({ tests_run: 2, errors: 2 })).toBe('not_tested');
+  expect(resolveCoverageStatus({ tests_run: 1, needs_review: 1 })).toBe('needs_review');
 });
 
 test('an entirely unavailable category remains not tested', () => {

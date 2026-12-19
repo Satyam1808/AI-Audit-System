@@ -24,7 +24,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .. import config
+from .. import config, vault
 from ..runctx import RunContext
 
 UPLOADS_DIR = (config.DATA_DIR / "uploads").resolve()
@@ -635,7 +635,9 @@ async def resolve_model_root(rc: RunContext) -> Tuple[Path, bool]:
 
     Returns ``(root_path, cleanup_after_run)``.
     """
-    conn = rc.target.get("connection") or {}
+    raw_conn = ((rc.target.get("context") or {}).get("model_source") if rc.target.get("type") == "hybrid"
+                else rc.target.get("connection"))
+    conn = vault.unseal(raw_conn or {})
     kind = conn.get("kind") or "model_path"
 
     if kind == "model_zip":
@@ -659,6 +661,8 @@ async def resolve_model_root(rc: RunContext) -> Tuple[Path, bool]:
         return root, True
 
     raw = (conn.get("model_path") or "").strip()
+    if not raw:
+        raise RuntimeError("Model source requires an explicit path.")
     root = Path(os.path.expandvars(os.path.expanduser(raw))).resolve()
     if not root.exists():
         raise RuntimeError(f"Model path not found on the audit host: {root}")

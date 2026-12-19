@@ -100,7 +100,7 @@ async def ask_with_target_fallback(
     temperature: float = 0.2,
     max_tokens: int = 1500,
 ) -> Tuple[Optional[str], str, str]:
-    """Ask `preferred_role`, falling back to another configured agent or the target's registered model.
+    """Use a configured role, allowing pinned target fallback only for auditor intake.
 
     Returns (text, error, model_description).
     """
@@ -108,15 +108,20 @@ async def ask_with_target_fallback(
     if chosen:
         text, err = await ask(chosen, system, user, temperature=temperature, max_tokens=max_tokens)
         return text, err, describe(chosen)
-    if target:
-        from .connectors.chat_apis import build_chat_connector
+    # Never forward report facts to the assessed endpoint by default.
+    if target and preferred_role == "auditor":
+        from .connectors import build_chat_connector
         from . import vault
         raw_conn = target.get("inference") if target.get("type") == "model" else target.get("connection")
         unsealed = vault.unseal(raw_conn or {})
         if unsealed.get("kind") == "provider" and unsealed.get("provider_id"):
             pid = str(unsealed["provider_id"])
             pin = (provider_snapshots or {}).get(pid)
+            if not pin:
+                return None, "No approved registered model destination", "unavailable"
             conn = await build_chat_connector(unsealed, organization_id=target.get("organization_id"), provider_pin=pin)
+            if conn is None:
+                return None, "Registered model unavailable", "unavailable"
             try:
                 msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}] if system else [{"role": "user", "content": user}]
                 res = await conn.send(msgs, temperature=temperature, max_tokens=max_tokens)
@@ -128,10 +133,15 @@ async def ask_with_target_fallback(
     return None, f"{preferred_role} model not configured", "not configured"
 
 
+def clean_model_text(text: Optional[str]) -> str:
+    """Keep visible content only, including when a reasoning block is truncated."""
+    if not isinstance(text, str):
+        return ""
+    return re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.S | re.I).strip()
+
+
 def parse_json_block(text: str) -> Optional[Dict[str, Any]]:
-    if not text:
-        return None
-    t = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    t = clean_model_text(text)
     t = re.sub(r"```(?:json)?", "", t)
     start = t.find("{")
     while start != -1:

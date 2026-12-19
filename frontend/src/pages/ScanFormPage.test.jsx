@@ -265,9 +265,9 @@ describe('current immutable plan approval', () => {
 
 test('run, check, and verdict statuses have explicit gap and not-tested labels', () => {
   const gap = renderToStaticMarkup(<RunStatus value="completed_with_gaps" />);
-  expect(gap).toContain('status-healthy');
+  expect(gap).toContain('status-warning');
   expect(gap).toContain('Completed');
-  expect(gap).not.toContain('status-warning');
+  expect(gap).toContain('Completed with gaps');
 
   const verdict = renderToStaticMarkup(<Verdict value="not_tested" />);
   expect(verdict).toContain('Not tested');

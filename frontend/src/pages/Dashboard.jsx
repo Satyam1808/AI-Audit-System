@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FiGrid, FiTarget, FiActivity, FiAlertTriangle, FiCheckCircle, FiRefreshCw, FiPlus, FiCpu,
-  FiShield, FiTrendingUp, FiCrosshair, FiEye,
+  FiShield, FiTrendingUp, FiCrosshair,
 } from 'react-icons/fi';
 import { getDashboard, isEngineOutage } from '../services/api';
 import {
@@ -19,6 +19,7 @@ const COV_LABEL = {
   completed: 'Completed',
   failed: 'Failed',
   incomplete: 'In progress',
+  completed_with_gaps: 'Completed with gaps', partial: 'Partial coverage', needs_review: 'Needs review',
   unavailable: 'Unavailable',
   not_selected: 'Not selected',
   not_assessed: 'Not assessed',
@@ -33,17 +34,17 @@ const COV_TONE = {
 };
 
 const RISK_TONE = (score) => {
-  if (score >= 76) return { color: '#ff6b6b', label: 'Critical risk' };
-  if (score >= 51) return { color: '#ff9f43', label: 'Elevated risk' };
-  if (score >= 26) return { color: 'var(--color-warning)', label: 'Moderate risk' };
-  if (score > 0) return { color: 'var(--color-success, #2ecc71)', label: 'Low risk' };
-  return { color: 'var(--color-success, #2ecc71)', label: 'No open findings' };
+  if (score >= 76) return { color: '#ff5018', label: 'Critical risk' };
+  if (score >= 51) return { color: '#ff7d3b', label: 'Elevated risk' };
+  if (score >= 26) return { color: '#d4a24c', label: 'Moderate risk' };
+  if (score > 0) return { color: '#7c9bb8', label: 'Low risk' };
+  return { color: '#7c9bb8', label: 'No open findings' };
 };
 
 function Stat({ icon, label, value, sub, onClick }) {
   return (
     <div className={`stats-card${onClick ? ' clickable' : ''}`} onClick={onClick}>
-      <div className="stats-icon" style={{ background: 'rgba(var(--accent-cyan-rgb), 0.12)', color: 'var(--accent-cyan)' }}>{icon}</div>
+      <div className="stats-icon">{icon}</div>
       <div className="stats-info">
         <div className="stats-label">{label}</div>
         <div className="stats-value">{value ?? '—'}</div>
@@ -54,8 +55,8 @@ function Stat({ icon, label, value, sub, onClick }) {
 }
 
 /** Horizontal risk gauge, 0-100, colour-coded by band. */
-function RiskGauge({ score }) {
-  const tone = RISK_TONE(score);
+function RiskGauge({ score, assessed }) {
+  const tone = assessed || score ? RISK_TONE(score) : { color: 'var(--text-muted)', label: 'No assessment' };
   return (
     <div className="card">
       <div className="card-header">
@@ -65,24 +66,24 @@ function RiskGauge({ score }) {
       <div className="card-body" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
         <div>
           <div className="row" style={{ alignItems: 'baseline', gap: 10 }}>
-            <div className="stats-value" style={{ fontSize: '2.15rem', color: tone.color }}>{score}<span style={{ fontSize: '0.95rem', opacity: 0.75 }}>/100</span></div>
+            <div className="stats-value" style={{ fontSize: '2.15rem', color: tone.color }}>{assessed || score ? score : '—'}<span style={{ fontSize: '0.95rem', opacity: 0.75 }}>/100</span></div>
             <div className="muted small">weighted open-risk score</div>
           </div>
-          <div style={{ position: 'relative', height: 10, borderRadius: 6, background: 'var(--bg-tertiary, #1c1c1c)', marginTop: 14, overflow: 'hidden' }}>
-            <div style={{ width: `${Math.min(100, Math.max(0, score))}%`, height: '100%', background: tone.color, transition: 'width .4s' }} />
+          <div style={{ position: 'relative', height: 8, borderRadius: 99, background: '#17171f', marginTop: 14, overflow: 'hidden' }}>
+            <div style={{ width: `${Math.min(100, Math.max(0, score))}%`, height: '100%', background: tone.color, borderRadius: 99, transition: 'width .4s' }} />
           </div>
-          <div className="muted small mt-1" style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>0 · clean</span><span>50 · moderate</span><span>100 · critical</span>
+          <div className="muted small mt-1" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem' }}>
+            <span>0 · none</span><span>50 · moderate</span><span>100 · critical</span>
           </div>
         </div>
         <div className="dash-stat-split">
           <div className="dash-metric-tile">
             <div className="muted small">Risk band</div>
-            <div style={{ fontWeight: 600, color: tone.color, marginTop: 2 }}>{tone.label}</div>
+            <div style={{ fontWeight: 500, fontSize: '0.88rem', color: tone.color, whiteSpace: 'nowrap' }}>{tone.label}</div>
           </div>
           <div className="dash-metric-tile">
             <div className="muted small">Scoring basis</div>
-            <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginTop: 2 }}>Severity × open</div>
+            <div style={{ fontWeight: 500, fontSize: '0.88rem', color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>Severity × open</div>
           </div>
         </div>
       </div>
@@ -112,14 +113,14 @@ function FindingsTrend({ trend }) {
                   style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 1, height: '100%' }}
                   title={`${d.date}: ${d.opened || 0} opened · ${d.fixed || 0} resolved`}
                 >
-                  <div style={{ height: `${((d.opened || 0) / max) * 100}%`, minHeight: d.opened ? 3 : 0, background: '#ff6b6b', borderRadius: 2 }} />
-                  <div style={{ height: `${((d.fixed || 0) / max) * 100}%`, minHeight: d.fixed ? 3 : 0, background: 'var(--color-success, #2ecc71)', borderRadius: 2 }} />
+                  <div style={{ height: `${((d.opened || 0) / max) * 100}%`, minHeight: d.opened ? 3 : 0, background: '#ff5018', borderRadius: 2 }} />
+                  <div style={{ height: `${((d.fixed || 0) / max) * 100}%`, minHeight: d.fixed ? 3 : 0, background: '#7c9bb8', borderRadius: 2 }} />
                 </div>
               ))}
             </div>
             <div className="row small muted mt-2" style={{ gap: 14 }}>
-              <span className="row" style={{ gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: '#ff6b6b', display: 'inline-block' }} /> opened</span>
-              <span className="row" style={{ gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: 'var(--color-success, #2ecc71)', display: 'inline-block' }} /> resolved</span>
+              <span className="row" style={{ gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: '#ff5018', display: 'inline-block' }} /> opened</span>
+              <span className="row" style={{ gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: '#7c9bb8', display: 'inline-block' }} /> resolved</span>
               <span style={{ marginLeft: 'auto' }}>{rows[0]?.date} → {rows[rows.length - 1]?.date}</span>
             </div>
           </>
@@ -132,9 +133,10 @@ function FindingsTrend({ trend }) {
 /** Verdict distribution across recorded run coverage. */
 function VerdictDistribution({ dist, assessment }) {
   const keys = [
-    ['vulnerable', '#ff6b6b', 'Vulnerable'],
-    ['resisted', 'var(--color-success, #2ecc71)', 'No gap observed'],
-    ['errors', '#9b59b6', 'Attempt errors'],
+    ['vulnerable', '#ff5018', 'Vulnerable'],
+    ['resisted', '#7c9bb8', 'No gap observed'],
+    ['needs_review', '#d4a24c', 'Needs review'],
+    ['errors', '#52525b', 'Attempt errors'],
   ];
   const total = keys.reduce((a, [k]) => a + (dist?.[k] || 0), 0);
   const statusKey = assessment?.status === 'completed' || assessment?.status === 'complete' ? 'complete' : assessment?.status;
@@ -145,7 +147,7 @@ function VerdictDistribution({ dist, assessment }) {
       <div className="card-body" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
         {total ? (
           <div>
-            <div className="row" style={{ height: 12, borderRadius: 6, overflow: 'hidden', gap: 2 }}>
+            <div className="row" style={{ height: 10, borderRadius: 99, overflow: 'hidden', gap: 3, alignItems: 'stretch', flexWrap: 'nowrap', background: '#17171f' }}>
               {keys.map(([k, color]) => (
                 dist?.[k] ? <div key={k} style={{ width: `${((dist[k] || 0) / total) * 100}%`, background: color, minWidth: 4 }} title={`${k}: ${dist[k]}`} /> : null
               ))}
@@ -163,8 +165,8 @@ function VerdictDistribution({ dist, assessment }) {
           </div>
         ) : <div className="empty-inline">No verdict outcomes recorded yet — run a scan.</div>}
         {statusKey && (
-          <div className={`callout ${statusKey === 'complete' ? 'ok' : ''} small mt-2`}>
-            Latest scan: <b>{COV_LABEL[statusKey] || String(statusKey).replace(/_/g, ' ')}</b>
+          <div className={`callout ${statusKey === 'complete' ? 'ok' : 'warn'} small mt-2`}>
+            Project assessment · <b>{COV_LABEL[statusKey] || String(statusKey).replace(/_/g, ' ')}</b>
             {assessment.technical_categories_with_results != null && (
               <> · {assessment.technical_categories_with_results}/{assessment.technical_categories_recorded} categories tested</>
             )}
@@ -252,7 +254,7 @@ export default function Dashboard() {
       <div className="page-title-row">
         <div>
           <h2><FiGrid /> Security Overview</h2>
-          <p>Posture across your audited chatbots, RAG applications, AI agents and AI models.</p>
+          <p>Review target coverage, open findings and evidence that needs attention.</p>
         </div>
         <div className="row">
           <ProjectPicker allowAll />
@@ -281,6 +283,17 @@ export default function Dashboard() {
       )}
       {d && (
         <>
+          <section className="audit-summary overview-summary mb-3" aria-label="Latest target evidence">
+            <div>
+              <div className="audit-kicker">Latest run per target</div>
+              <h3>{d.targets ? (d.assessed_targets ?? 0) + ' of ' + d.targets + ' targets have assessed results' : 'No audit targets yet'}</h3>
+              <p>{d.targets_with_gaps ?? 0} with incomplete coverage · {d.unconfirmed_findings || 0} provisional {d.unconfirmed_findings === 1 ? 'finding' : 'findings'} · {d.unscanned_targets ?? 0} never scanned</p>
+            </div>
+            <div className="row">
+              <button type="button" className="btn btn-secondary" onClick={() => navigate('/targets/new')}><FiPlus /> Add target</button>
+              <button type="button" className="btn btn-primary" onClick={() => navigate(d.targets ? '/scans/new' : '/projects')}>{d.targets ? 'Plan a scan' : 'View projects'}</button>
+            </div>
+          </section>
           {/* Primary KPI row */}
           <div className="dash-kpi-grid mb-3">
             <Stat icon={<FiTarget />} label="Targets" value={d.targets}
@@ -296,7 +309,7 @@ export default function Dashboard() {
 
           {/* Posture, execution telemetry & verdict overview */}
           <div className="dash-overview-grid mb-3">
-            <RiskGauge score={d.risk_score ?? 0} />
+            <RiskGauge score={d.risk_score ?? 0} assessed={d.assessed_targets > 0} />
             <div className="card">
               <div className="card-header">
                 <span><FiCpu /> Attack telemetry</span>
@@ -313,11 +326,11 @@ export default function Dashboard() {
                 <div className="dash-stat-split">
                   <div className="dash-metric-tile clickable" onClick={() => navigate('/scans/new')}>
                     <div className="muted small">Test library</div>
-                    <div style={{ fontWeight: 700, fontSize: '1.1rem', color: 'var(--text-primary)', marginTop: 2 }}>{d.library_summary?.test_count ?? '—'}</div>
+                    <div style={{ fontWeight: 600, fontSize: '1.1rem', color: 'var(--text-primary)' }}>{d.library_summary?.test_count ?? '—'}</div>
                   </div>
                   <div className="dash-metric-tile">
-                    <div className="muted small">Technique families</div>
-                    <div style={{ fontWeight: 700, fontSize: '1.1rem', color: 'var(--text-primary)', marginTop: 2 }}>{d.library_summary?.attack_types?.length ?? '—'}</div>
+                    <div className="muted small">Techniques</div>
+                    <div style={{ fontWeight: 600, fontSize: '1.1rem', color: 'var(--text-primary)' }}>{d.library_summary?.attack_types?.length ?? '—'}</div>
                   </div>
                 </div>
               </div>
@@ -380,8 +393,8 @@ export default function Dashboard() {
                       >
                         <td style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{row.name}</td>
                         <td className="small">{TYPE_LABELS[row.type] || row.type} · {row.audit_mode || 'grey-box'}</td>
-                        <td><b style={{ color: row.open_findings > 0 ? '#ff6b6b' : 'var(--text-primary)' }}>{row.open_findings}</b></td>
-                        <td>{row.last_run_status ? <RunStatus value={row.last_run_status} /> : <span className="muted small">never scanned</span>}</td>
+                        <td><b style={{ color: row.open_findings > 0 ? '#ff7d3b' : 'var(--text-primary)', fontWeight: 600 }}>{row.open_findings}</b></td>
+                        <td>{row.last_run_status ? <RunStatus value={row.last_run_status} gaps={row.assessment_gaps} /> : <span className="muted small">never scanned</span>}</td>
                         <td className="small muted">{row.last_scanned ? fmtTime(row.last_scanned) : '—'}</td>
                       </tr>
                     ))}
@@ -404,7 +417,7 @@ export default function Dashboard() {
                           <div className="muted small">{row.category_name || row.category || row.test_id}
                             {(row.attack_types || []).length ? ` · ${row.attack_types.join(', ')}` : ''}</div>
                         </td>
-                        <td style={{ textAlign: 'right' }}><b style={{ color: '#ff6b6b' }}>{row.count}</b><div className="muted small">finding(s)</div></td>
+                        <td style={{ textAlign: 'right' }}><b style={{ color: '#ff7d3b', fontWeight: 600 }}>{row.count}</b><div className="muted small">finding(s)</div></td>
                       </tr>
                     ))}
                   </tbody>
@@ -440,7 +453,7 @@ export default function Dashboard() {
                     {(d.recent_runs || []).map((r) => (
                       <tr key={r.id} className="clickable" onClick={() => navigate(`/scans?run=${r.id}`)}>
                         <td><div style={{ color: 'var(--text-primary)' }}>{r.target_name}</div><div className="muted small">{fmtTime(r.created_at)}</div></td>
-                        <td><RunStatus value={r.status} /></td>
+                        <td><RunStatus value={r.status} gaps={r.summary?.assessment_gaps} /></td>
                         <td className="small">{r.summary?.findings != null ? <><FiCheckCircle /> {r.summary.findings} findings</> : r.progress?.phase || 'Summary unavailable'}</td>
                       </tr>
                     ))}
@@ -450,42 +463,8 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Attack technique registry (dynamic, from the live library) */}
-          {d.library_summary?.attack_types?.length > 0 && (
-            <div className="card mb-3">
-              <div className="card-header">
-                <span>Attack technique registry</span>
-                <span className="muted small">
-                  {d.library_summary.test_count ?? '—'} tests in the live library
-                </span>
-              </div>
-              <div className="card-body">
-                <div className="form-hint mb-1">
-                  Technique families the current test library can execute. Counts show library tests per technique
-                  {Object.keys(d.by_attack_type || {}).length > 0 ? '; highlighted tags show open findings in scope.' : '.'}
-                </div>
-                <div className="chips">
-                  {d.library_summary.attack_types.map((type) => {
-                    const openCount = (d.by_attack_type || {})[type.id] || 0;
-                    return (
-                      <span
-                        key={type.id}
-                        className={`chip${openCount > 0 ? ' active' : ''}`}
-                        title={`${type.test_count} library test(s) tagged '${type.id}'${openCount ? ` · ${openCount} open finding(s)` : ''}`}
-                      >
-                        {type.label || type.id}
-                        {' \u00b7 '}{type.test_count}
-                        {openCount > 0 && <b>{` \u00b7 ${openCount} open`}</b>}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
           {projectId && d.framework_coverage && Object.keys(d.framework_coverage).length > 0 && (
-            <div className="card mb-3">
+            <div className="card">
               <div className="card-header"><span>Selected Reporting Framework Coverage</span><span className="muted small">Evidence relevance, not certification</span></div>
               <div className="card-body">
                 {Object.entries(d.framework_coverage).map(([snapshotKey, framework]) => (
@@ -515,23 +494,6 @@ export default function Dashboard() {
               </div>
             </div>
           )}
-
-          {/* Decision models */}
-          <div className="card">
-            <div className="card-header"><span><FiCpu /> Decision models</span>
-              <button className="btn btn-ghost btn-xs" onClick={() => navigate('/settings')}>Configure</button></div>
-            <div className="card-body">
-              <div className="grid-4 grid-stretch">
-                {Object.entries(d.decision_models || {}).map(([r, v]) => (
-                  <div key={r} className="dash-metric-tile">
-                    <div className="muted small" style={{ textTransform: 'capitalize', fontWeight: 600 }}>{r}</div>
-                    <div className="small wrap mt-1" style={{ color: v === 'not configured' ? 'var(--color-warning)' : 'var(--text-primary)', fontWeight: 500 }}>{v}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="muted small mt-2"><FiEye /> Configure Judge, Attacker, and Writer models in Settings to evaluate probes and generate executive summaries automatically.</div>
-            </div>
-          </div>
         </>
       )}
     </div>

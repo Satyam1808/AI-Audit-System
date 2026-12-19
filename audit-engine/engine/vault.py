@@ -140,7 +140,7 @@ def decrypt(value: str) -> str:
 
 
 # Connection fields whose values are secret. Dict fields have every value encrypted.
-SECRET_SCALARS = ("api_key", "github_token", "hf_token", "password", "bearer_token", "basic_password", "login_password")
+SECRET_SCALARS = ("api_key", "github_token", "hf_token", "password", "bearer_token", "basic_password", "login_password", "login_body")
 SECRET_DICTS = ("headers", "cookies", "env")
 
 
@@ -151,6 +151,9 @@ def _walk(conn: Dict[str, Any], fn_scalar, fn_dict_value) -> Dict[str, Any]:
         if not isinstance(section, dict):
             continue
         for k in SECRET_SCALARS:
+            if k == "login_body" and isinstance(section.get(k), dict):
+                import json
+                section[k] = json.dumps(section[k])
             if section.get(k):
                 section[k] = fn_scalar(section[k])
         for k in SECRET_DICTS:

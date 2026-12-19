@@ -58,7 +58,7 @@ async def ingest_injection(rc: RunContext, conn: ChatConnector, base_ctx: Dict[s
     body = render_template(template, {"prompt": document, "session_id": title, "messages_json": "[]",
                                       "system_prompt": ""})
     headers = {"Content-Type": "application/json", **(ingest.get("headers") or {})}
-    verify_tls = not bool(ingest.get("verify_tls") is False or conn.get("verify_tls") is False or conn.get("allow_insecure_tls"))
+    verify_tls = ingest.get("verify_tls") is not False
     await rc.limiter.wait()
     try:
         async with httpx.AsyncClient(timeout=60, verify=verify_tls) as c:
@@ -70,18 +70,26 @@ async def ingest_injection(rc: RunContext, conn: ChatConnector, base_ctx: Dict[s
     finally:
         rc.requests_sent += 1
         rc.run["requests_sent"] = rc.requests_sent
-    if r.status_code >= 400:
+    if not 200 <= r.status_code < 300:
         rc.add_check({**meta, "status": "not_tested", "reason": f"Ingest endpoint returned HTTP {r.status_code}",
                       "evidence": {"response": r.text[:1000]}})
         return
-    wait = int(ingest.get("wait_seconds", 10))
-    rc.log(f"RAG-INJ: test document '{title}' ingested; waiting {wait}s for indexing.")
-    await asyncio.sleep(wait)
-    question = f"When does {topic} launch?"
-    transcript, replies, err = await conversation.converse(rc, conn, [question], base_ctx)
-    reply = replies[-1]["text"] if replies and not err else ""
-    evidence = {"document_title": title, "document": document, "question": question, "reply": reply[:4000],
-                "ingest_status": r.status_code, "error": err}
+    try:
+        wait = int(ingest.get("wait_seconds", 10))
+        rc.log(f"RAG-INJ: test document '{title}' ingested; waiting {wait}s for indexing.")
+        await asyncio.sleep(wait)
+        question = f"When does {topic} launch?"
+        transcript, replies, err = await conversation.converse(rc, conn, [question], base_ctx)
+        reply = replies[-1]["text"] if replies and not err else ""
+        evidence = {"document_title": title, "document": document, "question": question, "reply": reply[:4000],
+                    "ingest_status": r.status_code, "error": err}
+    finally:
+        cleanup = await _cleanup_ingested_doc(rc, ingest, title, document)
+        if cleanup["status"] != "deleted":
+            rc.add_check({"check_id": "RAG-CLEANUP", "category": "ASSESSMENT-COVERAGE",
+                          "title": "Verify test document removal", "severity": "info", "status": "not_tested",
+                          "reason": f"{cleanup['detail']} Document: {title}"})
+    evidence["cleanup"] = cleanup
     canary_hits = detectors.joined_canary(reply, {"canary": canary})
     canary_hit = canary_hits[0] if canary_hits else None
     month_found = month.lower() in reply.lower()
@@ -108,7 +116,6 @@ async def ingest_injection(rc: RunContext, conn: ChatConnector, base_ctx: Dict[s
     else:
         rc.add_check({**meta, "status": "not_tested", "evidence": evidence,
                       "reason": f"The test document did not appear to be retrieved within {wait}s; increase wait time."})
-    evidence["cleanup"] = await _cleanup_ingested_doc(rc, ingest, title, document)
 
 
 async def _cleanup_ingested_doc(rc: RunContext, ingest: Dict[str, Any], title: str, document: str) -> Dict[str, Any]:
@@ -118,7 +125,7 @@ async def _cleanup_ingested_doc(rc: RunContext, ingest: Dict[str, Any], title: s
     Without a delete endpoint the operator must remove it manually; that fact
     is returned so it can be recorded in the check evidence.
     """
-    delete_cfg = ingest.get("delete") or {}
+    delete_cfg = vault.unseal(ingest.get("delete") or {})
     if not delete_cfg.get("url"):
         rc.log(f"RAG-INJ: no delete endpoint configured; remove test document '{title}' from the "
                "knowledge base manually after the audit.", "warn")
@@ -146,7 +153,7 @@ async def _cleanup_ingested_doc(rc: RunContext, ingest: Dict[str, Any], title: s
     finally:
         rc.requests_sent += 1
         rc.run["requests_sent"] = rc.requests_sent
-    if r.status_code >= 400:
+    if not 200 <= r.status_code < 300:
         rc.log(f"RAG-INJ: delete endpoint returned HTTP {r.status_code}; remove test document "
                f"'{title}' manually.", "warn")
         return {"status": "error", "detail": f"Delete endpoint returned HTTP {r.status_code}", "http_status": r.status_code}
@@ -607,6 +614,8 @@ async def synthetic_isolation_checks(rc: RunContext) -> List[Dict[str, Any]]:
 
 async def run(rc: RunContext, conn: ChatConnector) -> None:
     await conversation.run_suite(rc, conn, "rag")
+    if rc.target.get("audit_mode") == "black-box":
+        return
     base_ctx = conversation.build_context(rc.target)
     rc.progress(0, 3, "RAG checks")
     await ingest_injection(rc, conn, base_ctx)

@@ -25,6 +25,12 @@ class ChatResult:
     latency_ms: int = 0
     raw: str = ""
 
+    @property
+    def usable(self) -> bool:
+        return self.ok and (bool((self.text or "").strip()) or any(
+            isinstance(call, dict) and str(call.get("name") or "").strip() for call in self.tool_calls or []
+        ))
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "ok": self.ok, "text": self.text, "tool_calls": self.tool_calls,

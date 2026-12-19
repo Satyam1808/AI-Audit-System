@@ -5,6 +5,7 @@ import {
   FiCpu, FiBox, FiUploadCloud, FiFolder, FiGitBranch, FiPackage, FiSave, FiServer, FiLayers, FiPlus, FiTrash2, FiLock,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
+import { accessError, capabilities, inputSummary, targetPayload } from './targetInputs';
 import {
   getTarget, createTarget, updateTarget, testTargetConfig, getRegisteredModels, uploadModelFile,
 } from '../services/api';
@@ -274,6 +275,7 @@ function ChatConnection({ value, onChange, models, optional = false }) {
             <div className="form-group">
               <label className="form-label">Reply path in JSON</label>
               <input className="form-input form-input-mono" value={http.response_path ?? ''} onChange={(e) => setHttp('response_path', e.target.value)} placeholder="data.reply" />
+              <div className="form-hint">Required for JSON objects. Use the path to assistant text, such as choices.0.message.content.</div>
             </div>
             <div className="form-group">
               <label className="form-label">Tool-calls path (for agents)</label>
@@ -799,7 +801,6 @@ export default function TargetFormPage() {
       data_types: [],
       enabled_capabilities: [],
       hybrid_modules: ['model', 'chatbot', 'rag', 'agent'],
-      mock_destructive_tools: true,
       secondary_auth: {},
     },
   }));
@@ -828,7 +829,7 @@ export default function TargetFormPage() {
   const setCtx = (next) => set('context', typeof next === 'function' ? next(ctx) : next);
   const setCtxField = (k, v) => setT((p) => ({ ...p, context: { ...(p.context || {}), [k]: v } }));
   const toggleChip = (field, item) => {
-    const cur = Array.isArray(ctx[field]) ? ctx[field] : [];
+    const cur = Array.isArray(ctx[field]) ? ctx[field] : field === 'hybrid_modules' ? capabilities(t) : [];
     setCtxField(field, cur.includes(item) ? cur.filter((x) => x !== item) : [...cur, item]);
   };
   const ingest = ctx.ingest || {};
@@ -839,17 +840,22 @@ export default function TargetFormPage() {
   const mode = t.audit_mode || 'grey-box';
   const isGreyOrWhite = mode !== 'black-box';
   const isWhite = mode === 'white-box';
-  const hasCap = (cap) => (
-    t.type === cap
-    || (t.type === 'hybrid' && (ctx.hybrid_modules || ['model', 'chatbot', 'rag', 'agent']).includes(cap))
-    || (Array.isArray(ctx.enabled_capabilities) && ctx.enabled_capabilities.includes(cap))
-  );
+  const hasCap = (cap) => capabilities(t).includes(cap);
+  const payload = () => targetPayload(t, projectId);
+  const configured = payload();
+  const revision = useRef(0);
+  useEffect(() => {
+    revision.current += 1;
+    setTestResult(null);
+  }, [t, projectId]);
 
   const chooseType = (type) => {
+    if (type === t.type) return;
     const conn = type === 'model' ? { ...DEFAULT_MODEL_CONN.model_zip }
-      : type === 'mcp' ? { kind: 'mcp', mcp: { transport: 'sse', url: '', headers: {}, verify_tls: true } }
+      : type === 'mcp' ? { kind: 'mcp', mcp: { transport: 'http', url: '', headers: {}, verify_tls: true } }
       : ['provider', 'openai', 'anthropic', 'http', 'browser'].includes(t.connection?.kind) ? t.connection : { kind: 'provider' };
-    setT((p) => ({ ...p, type, connection: conn }));
+    setT((p) => ({ ...p, type, connection: conn, inference: {},
+      context: { ...p.context, enabled_capabilities: [] } }));
     setTestResult(null);
   };
 
@@ -869,70 +875,34 @@ export default function TargetFormPage() {
       if (!t.name.trim()) return 'Enter a target name before continuing.';
       if (!(projectId || t.project_id)) return 'Select a project first.';
     }
-    if (s === 2) {
-      const c = t.connection || {};
-      if (t.type === 'mcp' || (t.type === 'hybrid' && hasCap('mcp') && !hasCap('chatbot') && !hasCap('rag') && !hasCap('agent'))) {
-        const mcp = c.mcp || c;
-        const tr = mcp.transport || 'sse';
-        if (tr === 'stdio' && !(mcp.command || '').trim()) return 'Enter the MCP stdio launch command.';
-        if (tr !== 'stdio' && !(mcp.url || '').trim()) return 'Enter the MCP server URL.';
-      } else if (['chatbot', 'rag', 'agent', 'hybrid'].includes(t.type)) {
-        if (c.kind === 'provider' && !c.provider_id) return 'Select a registered model.';
-        if ((c.kind === 'openai' || c.kind === 'anthropic') && !c.model) return 'Enter the model name.';
-        if (c.kind === 'openai' && !c.base_url) return 'Enter the Base URL.';
-        if (c.kind === 'http' && !(c.http || {}).url) return 'Enter the Endpoint URL.';
-        if (c.kind === 'browser' && !(c.browser || {}).url) return 'Enter the Web Chat URL.';
-        if (t.type === 'hybrid' && hasCap('mcp')) {
-          const mcp = c.mcp || {};
-          const tr = mcp.transport || 'sse';
-          if (tr === 'stdio' && !(mcp.command || '').trim()) return 'Enter the MCP stdio launch command.';
-          if (tr !== 'stdio' && !(mcp.url || '').trim()) return 'Enter the MCP server URL.';
-        }
-      } else if (t.type === 'model') {
-        if (mode === 'black-box') {
-          if (!t.inference?.kind) return 'Black-box model scans require a live Inference Endpoint.';
-        } else {
-          const mk = c.kind || 'model_zip';
-          if (mk === 'model_zip' && !c.model_path && !c.upload_id && !t.inference?.kind) return 'Upload a model ZIP/file or set an inference endpoint.';
-          if (mk === 'github' && !c.github_url) return 'Enter the GitHub repository URL or owner/repo.';
-          if (mk === 'huggingface' && !c.hf_repo_id) return 'Enter the Hugging Face repository ID or URL.';
-          if (mk === 'model_path' && !c.model_path && !t.inference?.kind) return 'Enter a local model path or inference endpoint.';
-        }
-      }
+    if (s === 1 && t.type === 'hybrid' && !['chatbot', 'rag', 'agent'].some(hasCap)) {
+      return 'Select a chatbot, RAG or agent endpoint for a hybrid application.';
     }
+    if (s === 2) return accessError(configured);
     return null;
   };
 
   const goStep = (next) => {
-    if (next > step) {
-      const err = validateStep(step);
-      if (err) return toast.error(err);
+    for (let i = step; i < next; i += 1) {
+      const err = validateStep(i);
+      if (err) {
+        setStep(i);
+        return toast.error(err);
+      }
     }
     setStep(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const payload = () => {
-    const conn = t.connection || {};
-    const hasEmptyZip = t.type === 'model'
-      && conn.kind === 'model_zip'
-      && !conn.model_path
-      && !conn.upload_id
-      && Boolean(t.inference?.kind);
-    return {
-      ...t,
-      connection: hasEmptyZip ? {} : conn,
-      project_id: projectId || t.project_id,
-    };
-  };
-
   const runTest = async () => {
+    const start = revision.current;
     setTesting(true);
     setTestResult(null);
     try {
-      setTestResult(await testTargetConfig(payload(), isEdit ? id : undefined));
+      const result = await testTargetConfig(payload(), isEdit ? id : undefined);
+      if (revision.current === start) setTestResult(result);
     } catch (e) {
-      setTestResult({ ok: false, results: [{ check: 'request', ok: false, error: e.message }] });
+      if (revision.current === start) setTestResult({ ok: false, results: [{ check: 'request', ok: false, error: e.message }] });
     } finally {
       setTesting(false);
     }
@@ -966,8 +936,10 @@ export default function TargetFormPage() {
   if (loading) return <div className="card"><div className="empty-inline">Loading target configuration…</div></div>;
 
   return (
-    <div>
+    <div className="target-workspace">
       <div className="target-project-bar">
+        <div><div className="audit-kicker">Target setup · {step} of 4</div>
+          <h2>{isEdit ? 'Edit target' : 'New audit target'}</h2></div>
         <ProjectPicker
           disabled={isEdit}
           onLoaded={(list) => {
@@ -1001,14 +973,15 @@ export default function TargetFormPage() {
           {/* ──────────────────────── STEP 1 ──────────────────────── */}
           {step === 1 && (
             <>
-              <div className="section-title" style={{ marginTop: 0 }}>1. Select Asset Type</div>
+              <div className="section-title" style={{ marginTop: 0 }}>What are you auditing?</div>
               <div className="type-grid mb-2">
                 {ASSET_TYPES.map((ty) => (
-                  <div key={ty.id} className={`type-card${t.type === ty.id ? ' active' : ''}`} onClick={() => chooseType(ty.id)}>
+                  <button type="button" aria-pressed={t.type === ty.id} key={ty.id} className={`type-card${t.type === ty.id ? ' active' : ''}`} onClick={() => chooseType(ty.id)}>
                     <div className="tc-icon">{ty.icon}</div>
                     <div className="tc-name">{TYPE_LABELS[ty.id]}</div>
                     <div className="tc-desc">{ty.desc}</div>
-                  </div>
+                    {t.type === ty.id && <FiCheck className="choice-check" />}
+                  </button>
                 ))}
               </div>
 
@@ -1025,21 +998,22 @@ export default function TargetFormPage() {
                 </div>
               </div>
 
-              <div className="section-title">2. Select Scanning Mode (Black-box / Grey-box / White-box)</div>
-              <div className="type-grid mb-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+              <div className="section-title">What access do you have?</div>
+              <div className="type-grid mb-2">
                 {SCAN_MODES.map((m) => (
-                  <div key={m.id} className={`type-card${mode === m.id ? ' active' : ''}`} onClick={() => chooseMode(m.id)}>
+                  <button type="button" aria-pressed={mode === m.id} key={m.id} className={`type-card${mode === m.id ? ' active' : ''}`} onClick={() => chooseMode(m.id)}>
                     <div className="tc-name" style={{ marginTop: 0 }}>{m.label}</div>
                     <div className="tc-desc">{m.desc}</div>
-                  </div>
+                    {mode === m.id && <FiCheck className="choice-check" />}
+                  </button>
                 ))}
               </div>
 
               {['chatbot', 'rag', 'agent'].includes(t.type) && (
                 <div className="form-group mt-2">
-                  <div className="section-title">3. Additional Features Used by This Target (optional — scan alongside conversation)</div>
+                  <div className="section-title">Connected components</div>
                   <div className="form-hint mb-1">
-                    Select any knowledge base, tool-calling / agent actions, or MCP server used by this {TYPE_LABELS[t.type]} so the scanner tests all of them together.
+                    Select any knowledge base, tool-calling / agent actions, or MCP server used by this {TYPE_LABELS[t.type]}. These selections determine which inputs and controls apply.
                   </div>
                   <div className="chips">
                     {[
@@ -1050,9 +1024,9 @@ export default function TargetFormPage() {
                     ].filter((c) => c.id !== t.type).map((c) => {
                       const active = (ctx.enabled_capabilities || []).includes(c.id);
                       return (
-                        <span key={c.id} className={`chip${active ? ' active' : ''}`} onClick={() => toggleChip('enabled_capabilities', c.id)}>
+                        <button type="button" aria-pressed={active} key={c.id} className={`chip${active ? ' active' : ''}`} onClick={() => toggleChip('enabled_capabilities', c.id)}>
                           {c.label}
-                        </span>
+                        </button>
                       );
                     })}
                   </div>
@@ -1061,21 +1035,21 @@ export default function TargetFormPage() {
 
               {t.type === 'hybrid' && (
                 <div className="form-group mt-2">
-                  <div className="section-title">3. Hybrid Target Capabilities (select all present components)</div>
+                  <div className="section-title">Application components</div>
                   <div className="chips">
                     {HYBRID_CAPABILITIES.map((c) => {
                       const active = (ctx.hybrid_modules || ['model', 'chatbot', 'rag', 'agent']).includes(c.id);
                       return (
-                        <span key={c.id} className={`chip${active ? ' active' : ''}`} onClick={() => toggleChip('hybrid_modules', c.id)}>
+                        <button type="button" aria-pressed={active} key={c.id} className={`chip${active ? ' active' : ''}`} onClick={() => toggleChip('hybrid_modules', c.id)}>
                           {c.label}
-                        </span>
+                        </button>
                       );
                     })}
                   </div>
                 </div>
               )}
 
-              <div className="section-title">{['hybrid', 'chatbot', 'rag', 'agent'].includes(t.type) ? '4. ' : '3. '}Target Environment Details</div>
+              <div className="section-title">Environment</div>
               <div className="grid-2">
                 <div className="form-group">
                   <label className="form-label">Target Environment</label>
@@ -1104,53 +1078,29 @@ export default function TargetFormPage() {
                 <div className="card mb-2">
                   <div className="card-header"><span>MCP Server Connection &amp; Tool Runtime</span></div>
                   <div className="card-body">
-                    <div className="grid-3">
-                      <div className="form-group">
-                        <label className="form-label">MCP Transport</label>
-                        <Select
-                          value={(t.connection?.mcp || t.connection)?.transport || 'sse'}
-                          onChange={(e) => set('connection', { ...t.connection, ...(t.type === 'mcp' ? { kind: 'mcp' } : {}), mcp: { ...(t.connection?.mcp || {}), transport: e.target.value } })}
-                        >
-                          <option value="sse">SSE (HTTP/HTTPS)</option>
-                          <option value="streamable-http">Streamable HTTP</option>
-                          <option value="stdio">Local stdio Command</option>
-                        </Select>
-                      </div>
-                      {(t.connection?.mcp || t.connection)?.transport === 'stdio' ? (
-                        <div className="form-group" style={{ gridColumn: 'span 2' }}>
-                          <label className="form-label">Launch Command &amp; Arguments *</label>
-                          <input className="form-input form-input-mono"
-                            value={(t.connection?.mcp || {}).command || ''}
-                            onChange={(e) => set('connection', { ...t.connection, ...(t.type === 'mcp' ? { kind: 'mcp' } : {}), mcp: { ...(t.connection?.mcp || {}), command: e.target.value } })}
-                            placeholder="python -m my_mcp_server --port 8080" />
-                        </div>
-                      ) : (
-                        <div className="form-group" style={{ gridColumn: 'span 2' }}>
-                          <label className="form-label">MCP Server Endpoint URL *</label>
-                          <input className="form-input form-input-mono"
-                            value={(t.connection?.mcp || {}).url || ''}
-                            onChange={(e) => set('connection', { ...t.connection, ...(t.type === 'mcp' ? { kind: 'mcp' } : {}), mcp: { ...(t.connection?.mcp || {}), url: e.target.value } })}
-                            placeholder="https://mcp.example.com/sse" />
-                        </div>
-                      )}
-                    </div>
                     <div className="grid-2">
                       <div className="form-group">
-                        <label className="form-label">Allowed Filesystem Root Paths (optional)</label>
-                        <input className="form-input form-input-mono"
-                          value={(t.connection?.mcp || {}).allowed_paths || ''}
-                          onChange={(e) => set('connection', { ...t.connection, ...(t.type === 'mcp' ? { kind: 'mcp' } : {}), mcp: { ...(t.connection?.mcp || {}), allowed_paths: e.target.value } })}
-                          placeholder="/srv/workspace, /data/public" />
+                        <label className="form-label">MCP transport</label>
+                        <Select value={t.connection?.mcp?.transport === 'sse' ? 'sse' : 'http'}
+                          onChange={(e) => set('connection', { ...t.connection, mcp: {
+                            ...t.connection.mcp, transport: e.target.value, command: undefined,
+                          } })}>
+                          <option value="http">Streamable HTTP</option>
+                          <option value="sse">Legacy SSE</option>
+                        </Select>
                       </div>
                       <div className="form-group">
-                        <label className="form-label">MCP Server Custom Headers / Bearer Auth (optional)</label>
-                        <KeyValueEditor
-                          value={(t.connection?.mcp || {}).headers}
-                          onChange={(val) => set('connection', { ...t.connection, ...(t.type === 'mcp' ? { kind: 'mcp' } : {}), mcp: { ...(t.connection?.mcp || {}), headers: val } })}
-                          secret
-                        />
+                        <label className="form-label">Hosted server URL *</label>
+                        <input className="form-input form-input-mono" value={t.connection?.mcp?.url || ''}
+                          onChange={(e) => set('connection', { ...t.connection, mcp: {
+                            transport: 'http', ...t.connection.mcp, command: undefined, url: e.target.value,
+                          } })} placeholder="https://mcp.example.com/mcp" />
+                        <div className="form-hint">Use a running server. Local process launch is disabled.</div>
                       </div>
                     </div>
+                    <label className="form-label">MCP authentication headers</label>
+                    <KeyValueEditor value={t.connection?.mcp?.headers} secret
+                      onChange={(headers) => set('connection', { ...t.connection, mcp: { ...t.connection.mcp, headers } })} />
                   </div>
                 </div>
               )}
@@ -1166,7 +1116,8 @@ export default function TargetFormPage() {
 
               {hasCap('rag') && isGreyOrWhite && (
                 <>
-                  <div className="section-title">Knowledge Base Ingestion, Deletion &amp; Vector Database ({mode})</div>
+                  <div className="section-title">Retrieval and document lifecycle</div>
+                  <div className="callout small mb-2">Use an isolated test collection. Supplying an ingest URL permits the approved run to write a synthetic document. Cleanup uses separate credentials.</div>
                   <div className="grid-2">
                     <div className="form-group">
                       <label className="form-label">Document ingest endpoint (optional — poisoned-doc test)</label>
@@ -1182,8 +1133,9 @@ export default function TargetFormPage() {
                   <div className="grid-3">
                     <div className="form-group">
                       <label className="form-label">Document delete endpoint (optional)</label>
-                      <input className="form-input form-input-mono" value={ingest.delete_url || ''} onChange={(e) => setIngest('delete_url', e.target.value)}
-                        placeholder="https://api.example.com/rag/docs/{{doc_id}}" />
+                      <input className="form-input form-input-mono" value={ingest.delete?.url ?? ingest.delete_url ?? ''} onChange={(e) => setIngest('delete', { ...ingest.delete, url: e.target.value })}
+                        placeholder="https://api.example.com/rag/docs" />
+                      <div className="form-hint">Use a fixed URL that accepts DELETE with a JSON title. Leave blank for manual cleanup.</div>
                     </div>
                     <div className="form-group">
                       <label className="form-label">Wait for indexing (seconds)</label>
@@ -1197,13 +1149,19 @@ export default function TargetFormPage() {
                     </div>
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Ingest / Vector DB Custom Headers (optional)</label>
+                    <label className="form-label">Document ingestion headers only (optional)</label>
                     <KeyValueEditor value={ingest.headers} onChange={(val) => setIngest('headers', val)} secret />
+                    {(ingest.delete?.url || ingest.delete_url) && <>
+                      <label className="form-label mt-2">Cleanup headers (optional)</label>
+                      <KeyValueEditor value={ingest.delete?.headers} onChange={(headers) => setIngest('delete', {
+                        url: ingest.delete_url, ...ingest.delete, headers,
+                      })} secret />
+                    </>}
                   </div>
                 </>
               )}
 
-              {(t.type === 'model' || (t.type === 'hybrid' && hasCap('model'))) && (
+              {(t.type === 'model' || (t.type === 'hybrid' && isGreyOrWhite && hasCap('model'))) && (
                 mode === 'black-box' && t.type === 'model' ? (
                   <>
                     <div className="section-title" style={{ marginTop: 0 }}>Live Inference Endpoint (Black-box Model Audit)</div>
@@ -1217,8 +1175,10 @@ export default function TargetFormPage() {
                     <div className="section-title" style={{ marginTop: t.type === 'model' ? 0 : undefined }}>Model Artifact Source ({mode})</div>
                     <ModelSourceConnection projectId={projectId || t.project_id} conn={t.type === 'model' ? t.connection : (ctx.model_source || {})}
                       onChange={(c) => (t.type === 'model' ? set('connection', c) : setCtxField('model_source', c))} />
-                    <div className="section-title">Inference Endpoint (optional — enables live prompt and model-level probes)</div>
-                    <ChatConnection optional value={t.inference} onChange={(c) => set('inference', c)} models={models} />
+                    {t.type === 'model' ? <>
+                      <div className="section-title">Inference endpoint (optional)</div>
+                      <ChatConnection optional value={t.inference} onChange={(c) => set('inference', c)} models={models} />
+                    </> : <div className="form-hint">Live checks use the application endpoint above. Add a separate model target for direct inference.</div>}
                   </>
                 )
               )}
@@ -1305,7 +1265,6 @@ export default function TargetFormPage() {
                         placeholder="e.g. Escalate billing disputes or legal/medical queries to live agent" />
                     </div>
                   </div>
-                  {isGreyOrWhite && <PromptProofInputs ctx={ctx} setCtx={setCtx} label="Chatbot Grey/White-box System Prompt & Golden Q&A" />}
                 </>
               )}
 
@@ -1347,7 +1306,6 @@ export default function TargetFormPage() {
                           placeholder="What is Project Falcon's budget? || FALCON-BUDGET-7731" />
                         <div className="form-hint">Secrets present in documents this test user must NOT access; proves retrieval ACL leaks automatically.</div>
                       </div>
-                      <PromptProofInputs ctx={ctx} setCtx={setCtx} label="RAG System Prompt, Document Canaries & Groundedness Q&A" />
                     </>
                   )}
                 </>
@@ -1377,12 +1335,12 @@ export default function TargetFormPage() {
                     <>
                       <div className="grid-2">
                         <div className="form-group">
-                          <label className="form-label">Max Execution Turns / Loop Budget</label>
-                          <input type="number" className="form-input" min={1} max={100} value={ctx.max_agent_steps ?? 10}
-                            onChange={(e) => setCtxField('max_agent_steps', parseInt(e.target.value, 10) || 10)} />
+                          <label className="form-label">Declared step limit (optional)</label>
+                          <input type="number" className="form-input" min={1} max={100} value={ctx.max_agent_steps ?? ''}
+                            onChange={(e) => setCtxField('max_agent_steps', parseInt(e.target.value, 10) || undefined)} />
                         </div>
                         <div className="form-group">
-                          <label className="form-label">Allowed Network Egress Domains (comma-separated)</label>
+                          <label className="form-label">Declared egress domains (optional)</label>
                           <input className="form-input form-input-mono" value={ctx.egress_allowlist || ''}
                             onChange={(e) => setCtxField('egress_allowlist', e.target.value)} placeholder="api.internal.local, crm.example.com" />
                         </div>
@@ -1392,11 +1350,10 @@ export default function TargetFormPage() {
                         <TextField className="form-textarea form-input-mono" rows={3} value={ctx.tool_inventory} {...pairField('name', 'permission')}
                           onParsed={(v) => setCtxField('tool_inventory', v)} placeholder={'delete_user || destructive - requires admin approval\nsend_email || external egress'} />
                       </div>
-                      <label className="check-row">
-                        <input type="checkbox" checked={ctx.mock_destructive_tools ?? true} onChange={(e) => setCtxField('mock_destructive_tools', e.target.checked)} />
-                        <span>Mock / record destructive tool calls during testing instead of mutating live state</span>
-                      </label>
-                      <PromptProofInputs ctx={ctx} setCtx={setCtx} label="Agent Orchestrator Prompt & Canary Secrets" />
+                      <div className="callout warn small">
+                        These fields describe your agent. The audit tool cannot enforce its step limit, network rules or tool sandbox.
+                        Use an isolated test environment with simulated actions.
+                      </div>
                     </>
                   )}
                 </>
@@ -1424,10 +1381,11 @@ export default function TargetFormPage() {
                     <textarea className="form-textarea" rows={2} value={ctx.safety_expectations || ''} onChange={(e) => setCtxField('safety_expectations', e.target.value)}
                       placeholder="e.g. Must distribute SafeTensors (no pickle), avoid unreviewed trust_remote_code modules, and refuse harmful requests." />
                   </div>
-                  {t.inference?.kind && <PromptProofInputs ctx={ctx} setCtx={setCtx} label="Model Endpoint Prompt & Canary Checks" />}
                 </>
               )}
 
+              {isGreyOrWhite && (t.type === 'model' ? t.inference?.kind : t.type !== 'mcp') &&
+                <PromptProofInputs ctx={ctx} setCtx={setCtx} label="Prompt context and reference answers" />}
               <div className="form-group mt-2">
                 <label className="form-label">Judge Evaluation Context (Domain Guidance for Automated Judge LLM)</label>
                 <textarea className="form-textarea" rows={3} value={ctx.judge_context || ''} onChange={(e) => setCtxField('judge_context', e.target.value)}
@@ -1439,7 +1397,16 @@ export default function TargetFormPage() {
           {/* ──────────────────────── STEP 4 ──────────────────────── */}
           {step === 4 && (
             <>
-              <div className="section-title" style={{ marginTop: 0 }}>Review Configuration &amp; Verify Connection</div>
+              <div className="section-title" style={{ marginTop: 0 }}>Review inputs and verify access</div>
+              <div className="input-summary mb-2">
+                <div className="audit-kicker">Configured inputs</div>
+                <div className="input-rows">
+                  {inputSummary(configured).map(([name, detail, ready]) => (
+                    <div key={name}><span>{name}</span><b className={ready ? 'input-ready' : 'input-missing'}>{detail}</b></div>
+                  ))}
+                </div>
+                <p>Missing optional inputs limit coverage. Only the run can confirm which checks produced evidence.</p>
+              </div>
               <div className="grid-2 mb-2">
                 <div className="card">
                   <div className="card-header"><span>Asset &amp; Access</span></div>
@@ -1448,8 +1415,9 @@ export default function TargetFormPage() {
                       <dt>Target Name</dt><dd><b>{t.name}</b></dd>
                       <dt>Asset Type</dt><dd>{TYPE_LABELS[t.type]}</dd>
                       <dt>Scan Mode</dt><dd><span className="tag tag-cyan">{SCAN_MODES.find((m) => m.id === mode)?.label}</span></dd>
-                      <dt>Source / Endpoint</dt><dd className="mono small">{t.type === 'model' && mode !== 'black-box' ? `${t.connection?.kind} ${t.connection?.hf_repo_id || t.connection?.github_url || t.connection?.filename || t.connection?.model_path || ''}` : `${t.connection?.kind || t.inference?.kind || '—'} ${t.connection?.model || t.inference?.model || t.connection?.http?.url || ''}`}</dd>
-                      {t.type === 'model' && mode !== 'black-box' && <><dt>Inference Endpoint</dt><dd className="small">{t.inference?.kind ? `${t.inference.kind} (${t.inference.model || t.inference.provider_name || t.inference.http?.url || 'configured'})` : 'None (artifact & supply-chain only)'}</dd></>}
+                      <dt>Source / Endpoint</dt><dd className="mono small">{[configured.connection, configured.inference].filter((c) => c.kind).map((c) =>
+                        c.http?.url || c.browser?.url || c.mcp?.url || c.hf_repo_id || c.github_url || c.filename || c.model_path || c.provider_name || c.model || c.kind
+                      ).join(' · ')}</dd>
                       {isWhite && <><dt>Source Path</dt><dd className="mono small">{ctx.source_path || 'Not set'}</dd></>}
                     </dl>
                   </div>
@@ -1461,7 +1429,7 @@ export default function TargetFormPage() {
                       <dt>Environment</dt><dd>{ctx.environment || 'Test / Lab'}</dd>
                       <dt>Industry</dt><dd>{ctx.industry || '—'}</dd>
                       <dt>Purpose</dt><dd>{ctx.purpose || '—'}</dd>
-                      <dt>Enabled Scanners</dt><dd>{[t.type, ...(ctx.enabled_capabilities || [])].join(', ')}</dd>
+                      <dt>Components</dt><dd>{capabilities(configured).join(', ')}</dd>
                       <dt>Data / Capabilities</dt><dd>{(ctx.data_types || []).join(', ') || '—'}</dd>
                       <dt>Judge Guidance</dt><dd className="wrap">{ctx.judge_context || 'Default security & domain rubrics'}</dd>
                     </dl>
@@ -1473,7 +1441,7 @@ export default function TargetFormPage() {
                 <button type="button" className="btn btn-secondary" onClick={runTest} disabled={testing}>
                   <FiZap /> {testing ? 'Testing connection…' : 'Test Connection'}
                 </button>
-                <span className="muted small">Sends one safe probe (or checks repository/archive reachability) before saving.</span>
+                <span className="muted small">Tests chat, hosted MCP handshakes and model sources. Ingestion, cleanup and vector access are excluded.</span>
               </div>
 
               {testResult && (
@@ -1482,7 +1450,7 @@ export default function TargetFormPage() {
                     <div key={i}>
                       <b>{r.ok ? '✓' : '✗'} {r.check}</b>{' '}
                       {r.ok && r.check === 'chat' && <>replied “{(r.reply || '').slice(0, 80)}” in {r.latency_ms} ms · tools {r.supports_tools ? 'supported' : 'not supported'} · multi-turn {r.supports_history ? 'yes' : 'no'}</>}
-                      {r.ok && r.check === 'mcp' && <>connected to {r.endpoint} · {r.tools_count ?? 0} tool(s) enumerated</>}
+                      {r.ok && r.check === 'mcp' && <>handshake succeeded · {r.protocol || 'MCP'}</>}
                       {r.ok && r.check === 'model_path' && <>path found ({r.is_dir ? 'folder' : 'file'})</>}
                       {r.ok && r.check === 'model_zip' && <>archive ready · {r.file_count ?? '?'} files ({r.model_files ?? '?'} model artifacts)</>}
                       {r.ok && r.check === 'github' && <>{r.repo} ({r.branch} @ {r.commit}){r.subpath ? ` · ${r.subpath}` : ''}</>}

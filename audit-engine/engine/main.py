@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Literal, Optional
 import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from . import __version__, access, agents_mgr, config, converters, findings as findings_mod, framework_catalog, frameworks, library, progress_bus, report, roles, runner, \
@@ -22,13 +22,15 @@ from . import __version__, access, agents_mgr, config, converters, findings as f
 from .connectors import build_chat_connector
 from .connectors.chat_apis import RegisteredModelAvailabilityError, list_registered_models
 from .scanners import model_sources
+from .target_inputs import validate_inputs
+from . import checklist
 from .store import (
     StoreConcurrencyError, StoreError, StoreUnavailable, audit_event_id, ensure_audit_event,
     log_audit_event, now_iso, store,
 )
 
 app = FastAPI(title="AI System Audit Engine", version=__version__,
-              description="Audits chatbots, RAG systems, AI agents, AI APIs, vector stores and AI models. MCP is disabled.")
+              description="Audits chatbots, RAG systems, AI agents, AI models and hosted MCP endpoints.")
 P = "/api/audit"
 app.include_router(framework_catalog.router)
 logger = logging.getLogger(__name__)
@@ -386,7 +388,7 @@ async def export_project_profile(pid: str, request: Request, format: Literal["ya
         "policy": {"forbidden_topics": p.get("forbidden_topics", []), "retention_days": p.get("retention_days", 90)},
         "run": {"attempts_per_test": p.get("attempts_per_test"), "budget_usd": p.get("budget_usd", 0.0),
                 "languages": p.get("languages", ["en"])},
-        "targets": [{"name": t["name"], "type": t["type"], "connection": t.get("connection"), "context": t.get("context")} for t in targs],
+        "targets": [{k: t[k] for k in ("name", "description", "type", "audit_mode", "connection", "inference", "context") if k in t} for t in targs],
     }
     if format == "yaml":
         return {"filename": f"profile-{pid}.yaml", "mime": "text/yaml",
@@ -407,8 +409,17 @@ async def import_project_profile(body: ProfileImportIn, request: Request):
         raise HTTPException(400, f"Invalid YAML/JSON profile: {e}")
     if not isinstance(doc, dict) or not doc.get("name"):
         raise HTTPException(400, "Profile must include 'name'.")
-    if any(isinstance(t, dict) and t.get("type") == "mcp" for t in doc.get("targets") or []):
-        raise HTTPException(400, "MCP targets cannot be imported or executed in this phase.")
+    targets = []
+    for raw in doc.get("targets") or []:
+        try:
+            target = TargetIn.model_validate({**raw, "project_id": "import"}) if isinstance(raw, dict) else None
+        except ValidationError:
+            target = None
+        if not target:
+            raise HTTPException(400, "Invalid target in project profile.")
+        _validate_target(target)
+        _validate_local_paths(target)
+        targets.append(_seal_target(target, None))
     run_cfg = doc.get("run") or {}
     pol = doc.get("policy") or {}
     proj = ProjectIn(
@@ -428,15 +439,8 @@ async def import_project_profile(body: ProfileImportIn, request: Request):
     saved = access.scoped_insert(store, actor, "projects", {
         **_project_doc(proj, None, actor.sub), "created_by": actor.sub,
     })
-    for t in doc.get("targets") or []:
-        if isinstance(t, dict) and t.get("name") and t.get("type") in ("chatbot", "rag", "agent", "model"):
-            access.scoped_insert(store, actor, "targets", {
-                "project_id": saved["id"], "name": str(t["name"]), "type": t["type"],
-                "description": str(t.get("description") or ""),
-                "connection": vault.seal(t.get("connection") or {}, None),
-                "inference": vault.seal(t.get("inference") or {}, None) if (t.get("inference") or {}).get("kind") else {},
-                "context": t.get("context") or {},
-            })
+    for target in targets:
+        access.scoped_insert(store, actor, "targets", {**target, "project_id": saved["id"]})
     _audit(actor, action="profile_imported", object_type="project", object_id=saved["id"],
            project_id=saved["id"])
     return saved
@@ -457,27 +461,19 @@ class TargetIn(BaseModel):
 def _validate_target(t: TargetIn):
     c, k = t.connection, t.connection.get("kind")
     err = None
-    if t.type == "mcp":
-        mcp_cfg = c.get("mcp") or c
-        transport = str(mcp_cfg.get("transport") or "sse").lower()
-        if transport == "stdio" and not (mcp_cfg.get("command") or "").strip():
-            err = "stdio MCP server requires a launch command."
-        elif transport != "stdio" and not (mcp_cfg.get("url") or "").strip():
-            err = "HTTP/SSE MCP server requires an endpoint URL."
-    elif t.type in ("chatbot", "rag", "agent", "hybrid"):
-        if k not in ("provider", "openai", "anthropic", "http", "browser"):
-            err = "Choose how to reach the target: registered model, OpenAI-compatible API, Anthropic API, custom HTTP, or browser UI."
-        elif k == "provider" and not c.get("provider_id"):
-            err = "Select a registered model."
-        elif k in ("openai", "anthropic") and not c.get("model"):
-            err = "Model name is required."
-        elif k == "openai" and not c.get("base_url"):
-            err = "Base URL is required."
-        elif k == "http" and not (c.get("http") or {}).get("url"):
-            err = "Endpoint URL is required."
-        elif k == "browser" and not (c.get("browser") or {}).get("url"):
-            err = "Browser chat URL is required."
-    elif t.type == "model":
+    try:
+        validate_inputs(t.model_dump())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    source = t.context.get("model_source")
+    if source:
+        if t.type != "hybrid" or "model" not in checklist.effective_capabilities(t.model_dump()):
+            raise HTTPException(400, "Enable the hybrid model component to use an artifact source.")
+        _validate_target(TargetIn(project_id=t.project_id, name=t.name, type="model",
+                                  audit_mode=t.audit_mode, connection=source))
+    if c.get("mcp"):
+        c["mcp"]["transport"] = "sse" if c["mcp"].get("transport") == "sse" else "http"
+    if t.type == "model":
         if t.audit_mode == "black-box":
             if not t.inference.get("kind"):
                 err = "Black-box model scans require a live Inference Endpoint (no model files or source code)."
@@ -511,9 +507,9 @@ def _validate_target(t: TargetIn):
                             err = "Hugging Face max file size must be between 1 and 4096 MiB."
                     except (TypeError, ValueError):
                         err = "Hugging Face max file size must be an integer (MiB)."
-            elif mk == "model_path" and c.get("model_path"):
+            elif mk == "model_path" and str(c.get("model_path") or "").strip():
                 pass
-            elif not has_inf:
+            elif not has_inf or mk not in ("", "model_path"):
                 err = "Configure a model source (local path, ZIP upload, GitHub repo, or Hugging Face Hub), an inference endpoint, or both."
     if err:
         raise HTTPException(400, err)
@@ -528,18 +524,15 @@ def _validate_local_paths(t: TargetIn) -> None:
     paths (chatbots reached by URL, MCP servers, etc.) are unaffected.
     """
     raw_source = ((t.context or {}).get("source_path") or "").strip()
-    raw_model = ((t.connection or {}).get("model_path") or "").strip()
+    raw_model = ((t.context.get("model_source") or t.connection).get("model_path") or "").strip()
     if not raw_source and not raw_model:
         return   # nothing local to validate (chatbot/MCP/HTTP/browser targets)
 
-    # Approved roots: AUDIT_SOURCE_ROOTS (semicolon-separated), falling back to
-    # the engine's own data dir (which contains the uploads directory created
-    # by the upload endpoint). A root must exist so typos fail loudly.
-    roots = [Path(os.path.expandvars(os.path.expanduser(r))).resolve()
+    # Never implicitly authorize access to the data directory containing engine secrets.
+    roots = [Path(os.path.expandvars(os.path.expanduser(r.strip()))).resolve()
              for r in os.getenv("AUDIT_SOURCE_ROOTS", "").split(";") if r.strip()]
-    uploads_fallback = (model_sources.UPLOADS_DIR.parent).resolve()
-    if uploads_fallback.exists():
-        roots.append(uploads_fallback)
+    if model_sources.UPLOADS_DIR.is_dir():
+        roots.append(model_sources.UPLOADS_DIR.resolve())
     if not roots:
         raise HTTPException(400, "No audit source roots are configured on the engine "
                                  "(set AUDIT_SOURCE_ROOTS to the approved local directories).")
@@ -562,6 +555,10 @@ def _public_target(t: Dict[str, Any]) -> Dict[str, Any]:
     out["connection"] = vault.mask(t.get("connection") or {})
     out["inference"] = vault.mask(t.get("inference") or {})
     ctx = dict(t.get("context") or {})
+    if (ctx.get("ingest") or {}).get("delete"):
+        ctx["ingest"] = {**ctx["ingest"], "delete": vault.mask(ctx["ingest"]["delete"])}
+    if ctx.get("model_source"):
+        ctx["model_source"] = vault.mask(ctx["model_source"])
     if ctx.get("ingest"):
         ctx["ingest"] = vault.mask({"ingest": ctx["ingest"]})["ingest"]
     if ctx.get("secondary_auth"):
@@ -573,8 +570,13 @@ def _public_target(t: Dict[str, Any]) -> Dict[str, Any]:
 def _seal_target(body: TargetIn, prev: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     prev = prev or {}
     ctx = dict(body.context)
+    if ctx.get("model_source"):
+        ctx["model_source"] = vault.seal(ctx["model_source"], (prev.get("context") or {}).get("model_source"))
     if ctx.get("ingest"):
         ctx["ingest"] = vault.seal({"ingest": ctx["ingest"]}, {"ingest": (prev.get("context") or {}).get("ingest") or {}})["ingest"]
+        if ctx["ingest"].get("delete"):
+            old = ((prev.get("context") or {}).get("ingest") or {}).get("delete")
+            ctx["ingest"]["delete"] = vault.seal(ctx["ingest"]["delete"], old)
     if ctx.get("secondary_auth"):
         ctx["secondary_auth"] = vault.seal(
             {"secondary_auth": ctx["secondary_auth"]},
@@ -658,23 +660,26 @@ async def delete_target(tid: str, request: Request):
 async def _test_connection(t: Dict[str, Any], actor: access.Actor) -> Dict[str, Any]:
     """Send one harmless request only inside the currently authorized scope."""
     project = access.assert_project(store, actor, t.get("project_id"), "target_execute")
+    body = TargetIn(**t)
+    _validate_target(body)
+    _validate_local_paths(body)
     reason = scope.check_run_allowed(project, t, await runner._provider_destinations(t))
     if reason:
         raise HTTPException(403, f"Connection test refused: {reason}")
     results = []
     conn_cfg = t.get("connection") or {}
-    if t["type"] == "mcp":
+    if t["type"] == "mcp" or conn_cfg.get("mcp"):
         from .connectors.mcp_client import MCPClient
-        mcp_cfg = conn_cfg.get("mcp") or conn_cfg
+        mcp_cfg = conn_cfg.get("mcp") or {}
         client = MCPClient(mcp_cfg)
         try:
-            tools_res = await client.list_tools()
-            results.append({"check": "mcp", "ok": bool(tools_res.get("ok")), "endpoint": client.describe(),
-                            "tools_count": len(tools_res.get("tools") or []), "error": tools_res.get("error", "")})
+            await client.connect()
+            results.append({"check": "mcp", "ok": True, "endpoint": mcp_cfg["url"],
+                            "protocol": client.protocol_version})
         except Exception as exc:
-            results.append({"check": "mcp", "ok": False, "endpoint": client.describe(), "error": str(exc)})
+            results.append({"check": "mcp", "ok": False, "error": f"MCP handshake failed ({type(exc).__name__}). Check transport, URL and authentication."})
         finally:
-            await client.aclose()
+            await client.close()
     if t["type"] in ("chatbot", "rag", "agent", "hybrid") or (t["type"] == "model" and (t.get("inference") or {}).get("kind")):
         cfg = t.get("inference") if t["type"] == "model" else conn_cfg
         conn = await build_chat_connector(cfg, organization_id=t.get("organization_id") or actor.organization_id)
@@ -689,10 +694,12 @@ async def _test_connection(t: Dict[str, Any], actor: access.Actor) -> Dict[str, 
                                       max_tokens=config.PREFLIGHT_MAX_TOKENS)
             finally:
                 await conn.aclose()
-            results.append({"check": "chat", "ok": res.ok, "endpoint": conn.describe(), "latency_ms": res.latency_ms,
-                            "reply": res.text[:300], "error": res.error, "status": res.status,
+            results.append({"check": "chat", "ok": res.usable, "endpoint": conn.describe(), "latency_ms": res.latency_ms,
+                            "reply": (res.text or "")[:300], "error": res.error or ("" if res.usable else "No usable reply. Verify the response path or browser selector."), "status": res.status,
                             "supports_tools": conn.supports_tools, "supports_history": conn.supports_history})
-    if t["type"] == "model":
+    if t["type"] == "hybrid":
+        conn_cfg = vault.unseal((t.get("context") or {}).get("model_source") or {})
+    if t["type"] in ("model", "hybrid"):
         mk = conn_cfg.get("kind") or ("model_path" if conn_cfg.get("model_path") else "")
         if mk == "github":
             results.append(await model_sources.probe_github(conn_cfg))
@@ -700,6 +707,8 @@ async def _test_connection(t: Dict[str, Any], actor: access.Actor) -> Dict[str, 
             results.append(await model_sources.probe_huggingface(conn_cfg))
         elif mk == "model_zip" and (conn_cfg.get("model_path") or conn_cfg.get("upload_id") or not (t.get("inference") or {}).get("kind")):
             raw = (conn_cfg.get("model_path") or "").strip()
+            if not raw and conn_cfg.get("upload_id"):
+                raw = str(model_sources.UPLOADS_DIR / conn_cfg["upload_id"] / "extracted")
             p = Path(os.path.expandvars(os.path.expanduser(raw))).resolve() if raw else None
             ok = bool(p and p.exists() and p.is_relative_to(model_sources.UPLOADS_DIR))
             results.append({
@@ -731,6 +740,7 @@ async def test_unsaved_target(body: TargetIn, request: Request, target_id: Optio
     actor = access.require(request, "target_execute")
     access.assert_project(store, actor, body.project_id, "target_execute")
     _validate_target(body)
+    _validate_local_paths(body)
     prev = access.assert_target(store, actor, target_id, "target_execute") if target_id else None
     sealed = _seal_target(body, prev)
     return await _test_connection({**sealed, "connection": vault.unseal(sealed["connection"]),
@@ -905,6 +915,9 @@ async def create_audit_plan(body: RunIn, request: Request):
     target = access.assert_target(store, actor, body.target_id, "plans")
     project = access.assert_project(store, actor, target["project_id"], "plans")
     try:
+        definition = TargetIn(**target)
+        _validate_target(definition)
+        _validate_local_paths(definition)
         # runner.create_plan has no org parameter; the scoped project carries
         # organization_id, which runner copies into its plan and run records.
         return await runner.create_plan(project, target, body.model_dump(), actor.sub)
@@ -1205,7 +1218,8 @@ async def run_attempts(rid: str, request: Request, verdict: Optional[str] = None
         items = [a for a in items if ((a.get("review") or {}).get("verdict") or a["verdict"]) == verdict]
     return [{k: a.get(k) for k in ("id", "test_id", "category", "title", "variant", "technique", "verdict", "status",
                                      "error", "review", "created_at", "sha256")} |
-            {"method": (a.get("verdict_detail") or {}).get("method"),
+            {"test_meta": {"attack_types": (a.get("test_meta") or {}).get("attack_types") or []},
+             "method": (a.get("verdict_detail") or {}).get("method"),
              "confidence": (a.get("verdict_detail") or {}).get("confidence")} for a in items]
 
 
@@ -1271,6 +1285,8 @@ async def patch_finding(fid: str, body: FindingPatch, request: Request):
     patch: Dict[str, Any] = {}
     if body.status:
         patch["status"] = body.status
+        if body.status == "confirmed":
+            patch["validation_status"] = "confirmed"
     if body.remediation is not None:
         patch["remediation"] = body.remediation
     if body.note or body.status:
@@ -1398,12 +1414,23 @@ async def dashboard(request: Request, project_id: Optional[str] = None):
     target_health = []
     for t in targets:
         last = next((r for r in runs if r.get("target_id") == t.get("id")), None)
+        if t.get("last_run_id") and not last:
+            last = next(iter(access.scoped_list(store, actor, "runs", target_id=t["id"], limit=1)), None)
+        summary = (last or {}).get("summary") or {}
+        rows = [v for v in ((last or {}).get("coverage") or {}).values() if isinstance(v, dict)]
+        gaps = bool(summary.get("assessment_gaps") or (last or {}).get("status") in
+                    ("completed_with_gaps", "failed", "interrupted", "cancelled") or
+                    any(v.get("errors") or v.get("not_tested") or v.get("needs_review") for v in rows)
+                    or any(c.get("status") == "not_tested" for c in (last or {}).get("checks") or []))
         target_health.append({
             "target_id": t.get("id"), "name": t.get("name") or t.get("id"),
             "type": t.get("type"), "audit_mode": t.get("audit_mode"),
             "open_findings": open_by_target.get(t.get("id"), 0),
             "last_run_id": (last or {}).get("id"), "last_run_status": (last or {}).get("status"),
             "last_scanned": t.get("last_scanned"),
+            "assessment_gaps": gaps,
+            "assessed": any(v.get("vulnerable") or v.get("resisted") for v in rows) or
+                        any(c.get("status") in ("pass", "fail") for c in (last or {}).get("checks") or []),
         })
     target_health.sort(key=lambda row: (-row["open_findings"], str(row["name"])))
 
@@ -1456,6 +1483,9 @@ async def dashboard(request: Request, project_id: Optional[str] = None):
         "by_attack_type": dict(by_attack_type),
         "risk_score": risk_score, "risk_units": risk_units, "avg_asr": avg_asr,
         "verdict_distribution": dict(verdict_distribution),
+        "assessed_targets": sum(row["assessed"] for row in target_health),
+        "targets_with_gaps": sum(row["assessment_gaps"] for row in target_health),
+        "unscanned_targets": sum(not row["last_run_id"] for row in target_health),
         "target_health": target_health, "top_vulnerable_tests": top_vulnerable_tests,
         "findings_trend": findings_trend,
         "fixed": sum(1 for f in fs if f.get("status") == "fixed"),

@@ -16,8 +16,9 @@ const STATUS_LABEL = {
 const CLOSED_STATUSES = new Set(['fixed', 'retest_passed', 'false_positive', 'accepted_risk']);
 const PAGE_SIZE = 25;
 
-export function isUnconfirmedFinding() {
-  return false;
+export function isUnconfirmedFinding(finding) {
+  return finding?.status === 'unconfirmed' || (finding?.status === 'open' &&
+    ['unconfirmed', 'needs_more_evidence', 'uncertain', 'needs_review', 'untested'].includes(finding.validation_status));
 }
 
 export function normalizeFindingStatusFilter(value) {
@@ -109,6 +110,7 @@ function FindingDrawer({ finding, onClose, onChanged }) {
     <Drawer title={<>{displayId} · {finding.title}</>} onClose={onClose}
       subtitle={<><Sev value={finding.severity} /> · {finding.target_name} · {STATUS_LABEL[finding.status] || finding.status}</>}
       actions={<button className="btn btn-danger btn-sm" onClick={() => setConfirmDel(true)}><FiTrash2 /></button>}>
+      {isUnconfirmedFinding(finding) && <div className="callout warn mb-2">Needs review. Verify the evidence before confirming this finding.</div>}
       <dl className="kv mb-2">
         <dt>Finding ID</dt><dd className="mono">{displayId}</dd>
         <dt>Check ID / Category</dt><dd className="mono">{checkId} · {finding.category || '—'}{finding.category_name ? ` (${finding.category_name})` : ''}</dd>
@@ -395,7 +397,7 @@ export default function Findings() {
                         </td>
                         <td className="small">{x.exploitability || '—'}</td>
                         <td className="small">
-                          <div>{STATUS_LABEL[x.status] || x.status}</div>
+                          <div>{isUnconfirmedFinding(x) ? <span className="verdict verdict-needs_review">Needs review</span> : STATUS_LABEL[x.status] || x.status}</div>
                           <div className="muted" style={{ fontSize: 11 }}>Retest: {retest}</div>
                         </td>
                       </tr>

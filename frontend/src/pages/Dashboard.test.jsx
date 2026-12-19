@@ -50,7 +50,7 @@ test('dashboard KPI cards exclude needs review and navigate to open and resolved
   await page.unmount();
 });
 
-test('dashboard renders posture metrics, trend, target health and technique registry from live data', async () => {
+test('dashboard renders posture metrics, trend and target health without unused registry or decision model cards', async () => {
   localStorage.setItem('ai_audit_project', 'project-1');
   getDashboard.mockResolvedValue({
     projects: 1,
@@ -96,12 +96,13 @@ test('dashboard renders posture metrics, trend, target health and technique regi
   const page = await mountPage(<MemoryRouter initialEntries={['/']}><Dashboard /><LocationProbe /></MemoryRouter>);
 
   const text = page.container.textContent;
-  // Posture gauge, ASR, verdict distribution (excludes needs_review)
+  // Posture gauge, ASR, verdict distribution (includes needs_review)
   expect(text).toContain('62');
   expect(text).toContain('Elevated risk');
   expect(text).toContain('67%');
   expect(text).toContain('Verdict distribution');
-  expect(text).toContain('14 recorded outcome(s)');
+  expect(text).toContain('16 recorded outcome(s)');
+  expect(text).toContain('Needs review');
   expect(text).not.toContain('Uncertain');
   // Target posture table
   expect(text).toContain('Target posture');
@@ -113,8 +114,8 @@ test('dashboard renders posture metrics, trend, target health and technique regi
   // Trend card
   expect(text).toContain('Findings trend');
   expect(text).toContain('3 opened');
-  // Technique registry with live counts
-  expect(text).toContain('Attack technique registry');
-  expect(text).toContain('Prompt injection · 17 · 2 open');
+  // Unused bottom cards removed
+  expect(text).not.toContain('Attack technique registry');
+  expect(text).not.toContain('Decision models');
   await page.unmount();
 });

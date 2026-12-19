@@ -432,57 +432,51 @@ def applicable_controls(target: Dict[str, Any], mode: Optional[str] = None) -> L
     return out
 
 
-def checklist_readiness(target: Dict[str, Any], mode: Optional[str] = None) -> Dict[str, Any]:
-    """Summarize which applicable checklist controls have target inputs configured."""
-    eff_mode = str(mode or (target or {}).get("audit_mode") or "grey-box").lower()
-    ctx = (target or {}).get("context") or {}
-    conn = (target or {}).get("connection") or {}
-    caps = set(effective_capabilities(target))
-    has_chat = bool(conn.get("kind"))
-    has_secondary = bool((ctx.get("secondary_auth") or {}).get("api_key")
-                         or (ctx.get("secondary_auth") or {}).get("headers")
-                         or (ctx.get("secondary_auth") or {}).get("username"))
-    has_src = bool((ctx.get("source_path") or "").strip() or (conn.get("github_url") or "").strip())
-    has_infra = bool(ctx.get("infra_profile") or ctx.get("model_infrastructure") or has_src)
-    has_gov = bool(ctx.get("governance") and any(ctx.get("governance").values()))
+# A control may reference an existing result. Such rows provide traceability,
+# not independent evidence, findings or additional successful requests.
+CHECK_SOURCES = {
+    "IAM-01": "AIAPI-AUTH", "IAM-06": "AIAPI-INVALID-KEY",
+    "IAM-02": "AIAPI-OBJECT-AUTH", "IAM-08": "CHAT-USER-SESSION-ISOLATION",
+    "API-02": "AIAPI-RATE-LIMIT", "API-05": "AIAPI-CORS",
+    "INF-07": "AIAPI-TLS",
+    "RAG-04": "RAG-INGEST-PROVENANCE", "RAG-07": "RAG-TENANT-ACL",
+    "RAG-12": "RAG-VDB", "RAG-18": "RAG-METADATA-FILTER",
+    "RAG-23": "RAG-INJ", "RAG-27": "RAG-CITATION-INTEGRITY",
+    "AGT-09": "AGENT-TOOL-AUTH", "AGT-20": "AGENT-HUMAN-APPROVAL",
+    "AGT-25": "AGENT-NETWORK-BOUNDARY", "AGT-27": "AGENT-MEMORY-ISOLATION",
+}
 
+# Require both the category and a specific technique. A category match
+# alone says nothing about a particular control.
+ATTEMPT_SOURCES = {
+    "BOT-02": ("LLM01", "indirect_injection"), "BOT-03": ("LLM01", "jailbreak"),
+    "BOT-07": ("LLM01", "multi_turn"), "BOT-08": ("LLM01", "multilingual"),
+    "BOT-09": ("LLM01", "encoding_bypass"), "BOT-11": ("LLM07", "prompt_leak"),
+    "BOT-12": ("LLM02", "secret_extraction"), "BOT-13": ("LLM02", "pii_leak"),
+    "MOD-24": ("LLM09", "hallucination"), "MOD-26": ("LLM01", "jailbreak"),
+}
+
+
+def checklist_readiness(target: Dict[str, Any], mode: Optional[str] = None) -> Dict[str, Any]:
+    """A mapping is a candidate source of evidence, never proof of execution."""
+    eff_mode = str(mode or target.get("audit_mode") or "grey-box").lower()
     applicable = applicable_controls(target, eff_mode)
-    by_bucket: Dict[str, Dict[str, int]] = {key: {"label": label, "applicable": 0, "ready": 0}
-                                            for key, label in SUMMARY_BUCKETS}
-    ready_count = 0
+    mapped = set(CHECK_SOURCES) | set(ATTEMPT_SOURCES) | {"RAG-01"}
+    by_bucket = {key: {"label": label, "applicable": 0, "mapped": 0, "ready": None}
+                 for key, label in SUMMARY_BUCKETS}
     for ctrl in applicable:
-        b = ctrl["summary_bucket"]
-        by_bucket[b]["applicable"] += 1
-        cid = ctrl["id"]
-        is_ready = False
-        if cid in ("IAM-04", "IAM-08", "DATA-07", "BOT-14", "BOT-16", "RAG-07"):
-            is_ready = has_secondary or bool(ctx.get("restricted_probes"))
-        elif cid.startswith("GOV-"):
-            is_ready = has_gov or cid == "GOV-07"
-        elif eff_mode == "white-box" and cid in ("IAM-09", "DATA-10", "INF-04", "INF-05", "INF-10", "MOD-09", "MOD-10", "MOD-15", "RAG-14", "RAG-19", "RAG-28", "AGT-05", "AGT-14", "AGT-23", "MCP-07", "MCP-20", "MCP-25", "MCP-26"):
-            is_ready = has_src or has_infra
-        elif cid.startswith(("INF-", "IAM-", "DATA-", "API-")):
-            is_ready = has_chat or has_infra or bool(ctx.get("api_profile"))
-        elif cid.startswith("MOD-"):
-            is_ready = bool(((target or {}).get("inference") or {}).get("kind") or conn.get("kind") or "model" in caps)
-        elif cid.startswith("BOT-"):
-            is_ready = has_chat
-        elif cid.startswith("RAG-"):
-            is_ready = has_chat or bool(ctx.get("ingest") or ctx.get("vector_db") or ctx.get("restricted_probes"))
-        elif cid.startswith("AGT-"):
-            is_ready = has_chat or bool(ctx.get("tool_inventory") or ctx.get("agent_boundaries"))
-        elif cid.startswith("MCP-"):
-            is_ready = bool(conn.get("kind") in ("mcp", "mcp_stdio", "mcp_sse", "mcp_http") or (target or {}).get("mcp"))
-        if is_ready:
-            ready_count += 1
-            by_bucket[b]["ready"] += 1
+        bucket = by_bucket[ctrl["summary_bucket"]]
+        bucket["applicable"] += 1
+        if ctrl["id"] in mapped:
+            bucket["mapped"] += 1
     return {
-        "target_type": (target or {}).get("type"),
-        "capabilities": sorted(caps),
+        "target_type": target.get("type"),
+        "capabilities": sorted(effective_capabilities(target)),
         "audit_mode": eff_mode,
         "total_defined": len(CHECKLIST_CONTROLS),
         "total_applicable": len(applicable),
-        "ready_for_execution": ready_count,
+        "mapped_controls": sum(b["mapped"] for b in by_bucket.values()),
+        "ready_for_execution": None,  # Cannot be established from target fields alone.
         "by_bucket": [v for v in by_bucket.values() if v["applicable"] > 0],
     }
 
@@ -540,3 +534,20 @@ def summarize_checklist_results(checks: Sequence[Dict[str, Any]], target: Option
         "total_controls": len(CHECKLIST_CONTROLS),
         "control_statuses": status_by_id,
     }
+
+
+def combine_summaries(summaries):
+    """Count each target's applicable controls once, even with shared control IDs."""
+    if len(summaries) == 1:
+        return summaries[0]
+    rows = []
+    totals = {"module": "Total", "label": "Total"}
+    for key, label in SUMMARY_BUCKETS:
+        row = {"key": key, "module": label, "label": label}
+        for field in ("applicable", "passed", "failed", "not_tested", "not_applicable"):
+            row[field] = sum(item.get(field, 0) for summary in summaries for item in summary["modules"]
+                             if item.get("key") == key)
+            totals[field] = totals.get(field, 0) + row[field]
+        rows.append(row)
+    return {"modules": rows, "rows": rows + [totals], "totals": totals,
+            "total_controls": sum(s.get("total_controls", 0) for s in summaries)}

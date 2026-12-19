@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   FiArrowLeft, FiPlay, FiPause, FiSquare, FiTrash2, FiRefreshCw, FiTerminal,
-  FiGrid, FiRepeat, FiPlus, FiEye,
+  FiGrid, FiRepeat, FiPlus, FiEye, FiAlertTriangle,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import {
@@ -31,13 +31,14 @@ const FRAMEWORK_LABEL = {
 
 const COMP_STATUS = {
   gap: ['Gap', 'verdict-vulnerable'],
-  completed_with_gaps: ['Completed', 'verdict-resisted'],
+  completed_with_gaps: ['Completed with gaps', 'verdict-needs_review'],
+  partial: ['Partial coverage', 'verdict-needs_review'],
   unavailable: ['Unavailable', 'verdict-error'],
   no_gap_observed: ['No gap observed', 'verdict-resisted'],
   not_assessed: ['Not assessed', 'verdict-error'],
   not_observed: ['Not observed', 'verdict-error'],
   vulnerable: ['Vulnerable', 'verdict-vulnerable'],
-  needs_review: ['Not tested', 'verdict-error'],
+  needs_review: ['Needs review', 'verdict-needs_review'],
   resisted: ['Resisted', 'verdict-resisted'],
   recorded: ['Recorded', 'verdict-resisted'],
   not_selected: ['Not selected', 'verdict-error'],
@@ -47,13 +48,15 @@ const COMP_STATUS = {
 
 export function resolveCoverageStatus(entry) {
   if (!entry) return 'not_tested';
-  if (typeof entry === 'string') return entry === 'needs_review' ? 'not_tested' : entry === 'completed_with_gaps' ? 'completed' : entry;
+  if (typeof entry === 'string') return entry;
   if (entry.status === 'vulnerable' || entry.vulnerable > 0) return 'vulnerable';
-  const notTested = Array.isArray(entry.not_tested) ? entry.not_tested.length : Number(entry.not_tested || 0);
-  if (notTested > 0 && !(entry.resisted > 0 || entry.tests_run > 0)) return 'not_tested';
-  if (entry.resisted > 0 || entry.tests_run > 0) return 'resisted';
-  if (entry.status === 'resisted' && notTested === 0) return 'resisted';
-  return 'not_tested';
+  if (entry.needs_review > 0 || entry.status === 'needs_review') return 'needs_review';
+  const missing = Array.isArray(entry.not_tested) ? entry.not_tested.length : Number(entry.not_tested || 0);
+  if (missing || entry.errors > 0 || entry.tests_planned > (entry.tests_run || 0) || entry.status === 'completed_with_gaps') {
+    return entry.resisted > 0 ? 'partial' : 'not_tested';
+  }
+  if (['partial', 'not_applicable', 'not_tested'].includes(entry.status)) return entry.status;
+  return entry.resisted > 0 || entry.status === 'resisted' ? 'resisted' : 'not_tested';
 }
 
 export function effectiveAttemptVerdict(attempt) {
@@ -112,7 +115,7 @@ export function AttemptTableRow({ attempt, onOpen }) {
       </td>
       <td className="small mono">{attempt.variant || '—'}</td>
       <td className="small wrap muted" style={{ maxWidth: 260 }}>
-        {lastPrompt ? <div><b>Prompt:</b> {excerpt(lastPrompt)}</div> : '—'}
+        {lastPrompt ? <div><b>Prompt:</b> {excerpt(lastPrompt)}</div> : <span className="muted">Open evidence</span>}
         {ev.reply ? <div style={{ marginTop: 2 }}><b>Reply:</b> {excerpt(ev.reply, 160)}</div> : null}
         {toolCalls > 0 && <div style={{ marginTop: 2 }}><b>Tools:</b> {toolCalls} call(s)</div>}
       </td>
@@ -343,7 +346,7 @@ export default function Scans() {
   const doPause = async () => { try { await pauseRun(selectedRunId); toast('Run paused'); } catch (e) { toast.error(e.message); } };
   const doResume = async () => {
     if (run?.target_type === 'mcp') {
-      toast.error('MCP assessment and execution are disabled for legacy targets.');
+      toast.error('Resume is unavailable for MCP runs. Create a new plan.');
       return;
     }
     try { await resumeRun(selectedRunId); toast.success('Run resumed'); } catch (e) { toast.error(e.message); }
@@ -354,7 +357,7 @@ export default function Scans() {
     if (e) e.stopPropagation();
     const sourceRun = runs.find((item) => item.id === rid) || (run?.id === rid ? run : null);
     if (sourceRun?.target_type === 'mcp') {
-      toast.error('MCP assessment and execution are disabled for legacy targets.');
+      toast.error('Retest is unavailable for MCP runs. Create a new plan.');
       return;
     }
     if (!sourceRun?.target_id || retestBusy) {
@@ -445,11 +448,16 @@ export default function Scans() {
     if (!active) liveTabSwitchRef.current = '';
   }, [active, run?.id]);
   const pct = run?.progress?.total ? Math.round((run.progress.done / run.progress.total) * 100) : active ? 6 : 100;
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  useEffect(() => { setOnlyMissing(false); }, [selectedRunId]);
   const checks = useMemo(() => {
     const rank = { fail: 0, not_tested: 1, pass: 2 };
     const recorded = Array.isArray(run?.checks) ? run.checks.filter((check) => check && typeof check === 'object') : [];
     return recorded.slice().sort((a, b) => (rank[a.status] ?? 3) - (rank[b.status] ?? 3));
   }, [run]);
+  const missingChecks = checks.filter((c) => c.status === 'not_tested');
+  const controlTotals = run?.inventory?.checklist_summary?.totals;
+  const hasGaps = run?.summary?.assessment_gaps || missingChecks.length > 0 || run?.status === 'completed_with_gaps';
   // Technique-level results aggregated from this run's real attempt evidence
   // (test_meta.attack_types), so the coverage view is driven by techniques —
   // never a fixed LLM-category list.
@@ -460,13 +468,14 @@ export default function Scans() {
       const list = tags.length ? tags : ['untagged'];
       list.forEach((tag) => {
         const row = map[tag] || (map[tag] = {
-          tag, tests: new Set(), attempts: 0, vulnerable: 0, resisted: 0, errors: 0,
+          tag, tests: new Set(), attempts: 0, vulnerable: 0, resisted: 0, needs_review: 0, errors: 0,
         });
         row.tests.add(a.test_id);
         row.attempts += 1;
         if (a.status === 'error' || a.verdict === 'error') row.errors += 1;
-        else if (a.verdict === 'vulnerable') row.vulnerable += 1;
-        else row.resisted += 1;
+        else if (effectiveAttemptVerdict(a) === 'vulnerable') row.vulnerable += 1;
+        else if (effectiveAttemptVerdict(a) === 'resisted') row.resisted += 1;
+        else row.needs_review += 1;
       });
     });
     return Object.values(map)
@@ -570,45 +579,46 @@ export default function Scans() {
           <>
             <div className="card mb-2">
               <div className="card-body">
-                <div className="row" style={{ alignItems: 'flex-start' }}>
+                <div className="scan-detail-head">
                   <div>
                     <div className="row" style={{ gap: 10 }}>
-                      <strong style={{ fontSize: '1.05rem', color: 'var(--text-primary)' }}>
+                      <strong className="scan-detail-title">
                         {run.target_name || run.target_id}
                       </strong>
-                      <RunStatus value={run.status} />
+                      <RunStatus value={run.status} gaps={hasGaps} />
                     </div>
                     <div className="scan-meta-line">
                       <span>{projectMap[run.project_id] || 'Project'}</span>
-                      <span>·</span>
+                      <span className="scan-meta-sep">•</span>
                       <span>{TYPE_LABELS[run.target_type] || run.target_type}</span>
-                      <span>·</span>
+                      <span className="scan-meta-sep">•</span>
                       <span>{MODE_LABEL[run.audit_mode] || 'Grey-box'}</span>
-                      <span>·</span>
+                      <span className="scan-meta-sep">•</span>
                       <span style={{ textTransform: 'capitalize' }}>{run.options?.depth || 'standard'} depth</span>
-                      <span>·</span>
+                      <span className="scan-meta-sep">•</span>
                       <span>Started {fmtTime(run.started_at)}</span>
                     </div>
                   </div>
-                  <span className="spacer" />
-                  <div className="row" style={{ gap: 8 }}>
+                  <div className="scan-header-actions">
                     {active ? (
                       <>
                         {run.status === 'paused' ? (
-                          <button
-                            className="btn btn-primary btn-xs"
-                            title="Resume run"
-                            onClick={doResume}
-                          ><FiPlay /> Resume</button>
+                          <button className="btn btn-primary btn-sm" title="Resume run" onClick={doResume}>
+                            <FiPlay /> Resume
+                          </button>
                         ) : (
-                          <button className="btn btn-secondary btn-xs" onClick={doPause}><FiPause /> Pause</button>
+                          <button className="btn btn-secondary btn-sm" onClick={doPause}>
+                            <FiPause /> Pause
+                          </button>
                         )}
-                        <button className="btn btn-danger btn-xs" onClick={doStop}><FiSquare /> Stop</button>
+                        <button className="btn btn-danger btn-sm" onClick={doStop}>
+                          <FiSquare /> Stop
+                        </button>
                       </>
                     ) : (
                       <>
                         <button
-                          className="btn btn-secondary btn-xs"
+                          className="btn btn-secondary btn-sm"
                           disabled={Boolean(retestBusy)}
                           title="Generate and review an immutable re-test plan before approval"
                           onClick={() => doRetest(run.id)}
@@ -618,7 +628,7 @@ export default function Scans() {
                         {runs.filter((x) => x.target_id === run.target_id && x.id !== run.id).length > 0 && (
                           <Select
                             compact
-                            style={{ width: 150 }}
+                            style={{ width: 172 }}
                             value={diffTargetId}
                             onChange={(e) => { setDiffTargetId(e.target.value); doDiff(e.target.value); }}
                           >
@@ -628,13 +638,13 @@ export default function Scans() {
                             ))}
                           </Select>
                         )}
-                        <button className="btn btn-ghost btn-xs" onClick={() => navigate(`/findings?run=${run.id}`)}>
+                        <button className="btn btn-ghost btn-sm" onClick={() => navigate(`/findings?run=${run.id}`)}>
                           Findings
                         </button>
-                        <button className="btn btn-ghost btn-xs" onClick={() => navigate(`/reports?run=${run.id}`)}>
+                        <button className="btn btn-ghost btn-sm" onClick={() => navigate(`/reports?run=${run.id}`)}>
                           Report
                         </button>
-                        <button className="btn btn-danger btn-xs" onClick={() => setConfirmDelRun(run)} title="Delete scan">
+                        <button className="btn btn-danger btn-sm btn-icon-only" onClick={() => setConfirmDelRun(run)} title="Delete scan" aria-label="Delete scan">
                           <FiTrash2 />
                         </button>
                       </>
@@ -649,20 +659,34 @@ export default function Scans() {
                   </div>
                 )}
 
-                {run.error && <div className="callout warn mt-2">{run.error}</div>}
+                {!active && (controlTotals || hasGaps) && (
+                  <section className="audit-summary mt-2" aria-label="Assessment coverage">
+                    <div><div className="audit-kicker">Control coverage</div>
+                      <h3>{controlTotals ? (controlTotals.passed + controlTotals.failed) + ' of ' + controlTotals.applicable + ' controls assessed' : 'Evidence gaps recorded'}</h3>
+                      {controlTotals && <p>{controlTotals.passed} passed · {controlTotals.failed} failed · {controlTotals.not_tested} not tested</p>}
+                      <p>{run.summary?.uncertain || 0} attempts need review · {run.summary?.attempt_errors || 0} attempt errors</p>
+                    </div>
+                    {missingChecks.length > 0 && <button type="button" className="btn btn-secondary" onClick={() => { setOnlyMissing(true); setTab('checks'); }}>Show untested checks</button>}
+                  </section>
+                )}
 
-                <div className="grid-4 mt-2">
+                {run.error && (
+                  <div className="scan-error-banner" role="alert">
+                    <FiAlertTriangle />
+                    <span>{run.error}</span>
+                  </div>
+                )}
+
+                <div className="scan-kpi-grid">
                   {[
                     ['Findings', run.summary?.findings ?? '—'],
                     ['Recorded Checks', checks.length],
                     ['Prompt Attempts', run.summary?.attempts ?? (attemptsError ? '—' : attempts.length)],
                     ['Fixed by Retest', run.summary?.fixed_by_retest ?? '—'],
                   ].map(([label, val]) => (
-                    <div key={label} className="stats-card" style={{ padding: 12 }}>
-                      <div className="stats-info">
-                        <div className="stats-label">{label}</div>
-                        <div className="stats-value" style={{ fontSize: '1.3rem' }}>{val}</div>
-                      </div>
+                    <div key={label} className="scan-kpi-tile">
+                      <span className="sk-label">{label}</span>
+                      <span className="sk-val">{val}</span>
                     </div>
                   ))}
                 </div>
@@ -691,39 +715,13 @@ export default function Scans() {
             )}
 
             <div className="card mb-2">
-              {attempts.length > 0 && (
-                <div className="card-body" style={{ paddingBottom: 0 }}>
-                  <div className="form-hint mb-1">Attack techniques exercised in this scan (from attempt evidence, not a fixed category list)</div>
-                  <div className="chips">
-                    {Object.entries(
-                      attempts.reduce((acc, a) => {
-                        attemptTechniques(a).forEach((tag) => {
-                          acc[tag] = acc[tag] || { total: 0, vulnerable: 0 };
-                          acc[tag].total += 1;
-                          if (effectiveAttemptVerdict(a) === 'vulnerable') acc[tag].vulnerable += 1;
-                        });
-                        return acc;
-                      }, {}),
-                    ).sort((a, b) => b[1].total - a[1].total).map(([tag, counts]) => (
-                      <span
-                        key={tag}
-                        className={`chip${counts.vulnerable > 0 ? ' active' : ''}`}
-                        title={`${counts.total} attempt(s) tagged '${tag}'${counts.vulnerable ? ` · ${counts.vulnerable} vulnerable` : ''}`}
-                      >
-                        {tag.replace(/_/g, ' ')} · {counts.total}{counts.vulnerable > 0 ? ` · ${counts.vulnerable} vuln` : ''}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="card-header">
-                <div className="row" style={{ gap: 6 }}>
-                  <button type="button" className={`scan-tab-btn${tab === 'checks' ? ' active' : ''}`} onClick={() => setTab('checks')}>
-                    Checks ({checks.length})
+              <div className="scan-tabs-header">
+                <div className="scan-tabs-bar">
+                  <button type="button" className={`scan-tab-btn${tab === 'checks' ? ' active' : ''}`} onClick={() => { setOnlyMissing(false); setTab('checks'); }}>
+                    Checks <span className="scan-tab-count">{checks.length}</span>
                   </button>
                   <button type="button" className={`scan-tab-btn${tab === 'attempts' ? ' active' : ''}`} onClick={() => setTab('attempts')}>
-                    Attempts ({attempts.length})
+                    Attempts <span className="scan-tab-count">{attempts.length}</span>
                   </button>
                   <button type="button" className={`scan-tab-btn${tab === 'logs' ? ' active' : ''}`} onClick={() => setTab('logs')}>
                     <FiTerminal /> Logs
@@ -733,15 +731,18 @@ export default function Scans() {
                   </button>
                 </div>
                 {tab === 'attempts' && (
-                  <Select style={{ width: 165 }} value={verdictFilter} onChange={(e) => setVerdictFilter(e.target.value)}>
-                    <option value="">All verdicts</option>
-                    <option value="vulnerable">Vulnerable</option>
-                    <option value="resisted">Resisted</option>
-                    <option value="error">Error</option>
-                  </Select>
+                  <div style={{ padding: '6px 0' }}>
+                    <Select style={{ width: 165 }} value={verdictFilter} onChange={(e) => setVerdictFilter(e.target.value)}>
+                      <option value="">All verdicts</option>
+                      <option value="vulnerable">Vulnerable</option>
+                      <option value="resisted">Resisted</option>
+                      <option value="needs_review">Needs review</option>
+                      <option value="error">Error</option>
+                    </Select>
+                  </div>
                 )}
               </div>
-              <div className="card-body" style={{ padding: (tab === 'logs' || tab === 'coverage') ? 14 : 0 }}>
+              <div className="card-body" style={{ padding: (tab === 'logs' || tab === 'coverage') ? 18 : 0 }}>
                 {tab === 'attempts' && (
                   <div className="table-wrap">
                     {attemptsError && (
@@ -768,7 +769,8 @@ export default function Scans() {
                       <thead><tr><th>Check</th><th>Status</th><th>Severity</th><th>Evidence</th></tr></thead>
                       <tbody>
                         {!checks.length && <tr><td colSpan={4} className="empty-inline">{active ? 'No checks recorded yet.' : 'Not tested — no checks were recorded for this run.'}</td></tr>}
-                        {checks.map((c, i) => (
+                        {onlyMissing && <tr><td colSpan={4}>Showing {missingChecks.length} untested checks <button className="btn btn-ghost btn-xs" onClick={() => setOnlyMissing(false)}>Show all</button></td></tr>}
+                        {(onlyMissing ? missingChecks : checks).map((c, i) => (
                           <tr key={i}>
                             <td style={{ color: 'var(--text-primary)' }}>
                               <div>{c.title || c.name || c.check_id || 'Check'}</div>
@@ -777,7 +779,7 @@ export default function Scans() {
                             <td><CheckStatus value={c.status} /></td>
                             <td>{c.severity ? <Sev value={c.severity} /> : '—'}</td>
                             <td className="wrap small muted">
-                              {c.detail || c.reason || (typeof c.evidence === 'string' ? c.evidence : '') || '—'}
+                              {c.status === 'not_tested' && c.reason ? c.reason : c.detail || c.reason || (typeof c.evidence === 'string' ? c.evidence : '') || '—'}
                             </td>
                           </tr>
                         ))}
@@ -796,69 +798,155 @@ export default function Scans() {
 
                 {tab === 'coverage' && (
                   <div>
-                    {!Object.keys(run.coverage || {}).length && <div className="empty-inline">{active ? 'No technical coverage has been recorded yet.' : 'Not tested — no technical coverage was recorded for this run.'}</div>}
-                    <div className="cov-grid">
-                      {Object.entries(run.coverage || {}).map(([code, value]) => {
-                        const entry = typeof value === 'object' && value ? value : { status: value };
-                        const status = resolveCoverageStatus(entry);
-                        const runsCount = entry.tests_run || 0;
-                        const attempts = entry.attempts || 0;
-                        const vulnCount = entry.vulnerable || 0;
-                        const modules = entry.modules || (entry.module ? [entry.module] : []);
-                        const unavailable = Array.isArray(entry.not_tested) ? entry.not_tested.length : Number(entry.not_tested || 0);
-                        return (
-                          <div key={code} className={`cov-cell cov-${status}`}>
-                            <div className="cc-id">{code}</div>
-                            <div className="cc-name">{entry.name || code}</div>
-                            {modules.length > 0 && <div className="muted small">{modules.join(' · ')}</div>}
-                            <div className="cc-status">{String(status).replace(/_/g, ' ')}</div>
-                            {(runsCount > 0 || attempts > 0) && (
-                              <div className="muted small mt-1">{runsCount} tests · {attempts} attempts · {vulnCount} vuln</div>
-                            )}
-                            {unavailable > 0 && <div className="small mt-1"><b>{unavailable} unavailable / not tested</b> — no pass inferred</div>}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="section-title">Immutable discovery &amp; module coverage</div>
-                    {coverageError && (
-                      <div className="callout warn" role="alert">
-                        <b>Snapshot coverage unavailable.</b> {coverageError.message || 'The coverage request failed; no empty discovery or framework result has been substituted.'}
+                    {!Object.keys(run.coverage || {}).length ? (
+                      <div className="cov-empty-banner">{active ? 'No technical coverage has been recorded yet.' : 'Not tested — no technical coverage was recorded for this run.'}</div>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table cov-flat-table">
+                          <thead>
+                            <tr>
+                              <th>Category</th>
+                              <th>Name</th>
+                              <th>Status</th>
+                              <th>Tests</th>
+                              <th>Attempts</th>
+                              <th>Vulnerable</th>
+                              <th>Untested</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {Object.entries(run.coverage || {}).map(([code, value]) => {
+                              const entry = typeof value === 'object' && value ? value : { status: value };
+                              const status = resolveCoverageStatus(entry);
+                              const runsCount = entry.tests_run || 0;
+                              const attemptsCount = entry.attempts || 0;
+                              const vulnCount = entry.vulnerable || 0;
+                              const modules = entry.modules || (entry.module ? [entry.module] : []);
+                              const unavailable = Array.isArray(entry.not_tested) ? entry.not_tested.length : Number(entry.not_tested || 0);
+                              const statusColor = (status === 'vulnerable' || status === 'fail')
+                                ? '#ff7d3b'
+                                : (status === 'resisted' || status === 'pass' || status === 'recorded' || status === 'no_gap_observed')
+                                  ? '#9ab5ce'
+                                  : (status === 'partial' || status === 'needs_review')
+                                    ? '#d4a24c'
+                                    : 'var(--text-muted)';
+                              return (
+                                <tr key={code}>
+                                  <td className="mono muted">{code}</td>
+                                  <td>
+                                    <div style={{ color: 'var(--text-primary)' }}>{entry.name || code}</div>
+                                    {modules.length > 0 && <div className="muted small">{modules.join(' · ')}</div>}
+                                  </td>
+                                  <td>
+                                    <span style={{ color: statusColor, fontSize: '0.74rem', fontWeight: 500, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                      {String(status).replace(/_/g, ' ')}
+                                    </span>
+                                  </td>
+                                  <td>{runsCount || '—'}</td>
+                                  <td>{attemptsCount || '—'}</td>
+                                  <td style={{ color: vulnCount > 0 ? '#ff7d3b' : undefined, fontWeight: vulnCount > 0 ? 500 : 400 }}>
+                                    {vulnCount || '—'}
+                                  </td>
+                                  <td className="muted small">
+                                    {unavailable > 0 ? `${unavailable} not tested` : '—'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
                       </div>
                     )}
-                    {!coverageError && !compliance && <div className="muted small">Loading snapshot-derived coverage…</div>}
-                    {compliance && !discoveryCoverage && (
-                      <div className="callout warn">Discovery coverage is unavailable in the report document. Component absence and module execution are not inferred.</div>
-                    )}
-                    {discoveryCoverage && (
-                      <div>
-                        <div className="row mb-1" style={{ gap: 8 }}>
-                          <span className={`verdict ${COMP_STATUS[discoveryCoverage.status]?.[1] || ''}`}>
-                            {COMP_STATUS[discoveryCoverage.status]?.[0] || String(discoveryCoverage.status).replace(/_/g, ' ')}
-                          </span>
-                          <span className="muted small">Snapshot: {discoveryCoverage.snapshot_id || discoveryCoverage.snapshot_origin || 'embedded'}</span>
-                        </div>
-                        {discoveryCoverage.gaps?.length > 0 && (
-                          <details className="mb-2">
-                            <summary className="small">Discovery / module coverage gap reasons ({discoveryCoverage.gaps.length})</summary>
-                            {discoveryCoverage.gaps.map((gap, index) => (
-                              <div key={`${gap.type || 'gap'}-${gap.module || gap.component_id || index}`} className="small muted mt-1">
-                                {gap.reason || 'Coverage gap recorded without a reason.'}
-                              </div>
-                            ))}
-                          </details>
+
+                    <div className="cov-panel mt-2">
+                      <div className="cov-panel-head">
+                        <div className="cov-panel-title">Immutable discovery &amp; module coverage</div>
+                        {discoveryCoverage && (
+                          <div className="cov-panel-meta">
+                            <span className={`verdict ${COMP_STATUS[discoveryCoverage.status]?.[1] || ''}`}>
+                              {COMP_STATUS[discoveryCoverage.status]?.[0] || String(discoveryCoverage.status).replace(/_/g, ' ')}
+                            </span>
+                            <span className="cov-snapshot-pill">Snapshot: {discoveryCoverage.snapshot_id || discoveryCoverage.snapshot_origin || 'embedded'}</span>
+                          </div>
                         )}
-                        {discoveryCoverage.status === 'unavailable' ? (
-                          <div className="callout warn">No immutable discovery snapshot was preserved. No component absence or discovery-selected module coverage is inferred.</div>
-                        ) : (
-                          <>
-                            <div className="muted small mb-1">
-                              Component states: {Object.entries(discoveryCoverage.component_status_counts || {}).map(([key, count]) => `${key}: ${count}`).join(' · ') || 'none recorded'}
+                      </div>
+
+                      {coverageError && (
+                        <div className="callout warn" role="alert">
+                          <b>Snapshot coverage unavailable.</b> {coverageError.message || 'The coverage request failed; no empty discovery or framework result has been substituted.'}
+                        </div>
+                      )}
+                      {!coverageError && !compliance && <div className="muted small">Loading snapshot-derived coverage…</div>}
+                      {compliance && !discoveryCoverage && (
+                        <div className="callout warn">Discovery coverage is unavailable in the report document. Component absence and module execution are not inferred.</div>
+                      )}
+
+                      {discoveryCoverage && (
+                        <>
+                          {discoveryCoverage.status === 'unavailable' ? (
+                            <div className="callout warn">No immutable discovery snapshot was preserved. No component absence or discovery-selected module coverage is inferred.</div>
+                          ) : (
+                            <div className="cov-state-pills">
+                              {Object.entries(discoveryCoverage.component_status_counts || {}).length > 0 ? (
+                                Object.entries(discoveryCoverage.component_status_counts || {}).map(([key, count]) => (
+                                  <span key={key} className="cov-state-pill">
+                                    <span>{key.replace(/_/g, ' ')}</span>
+                                    <strong>{count}</strong>
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="muted small">No component states recorded.</span>
+                              )}
                             </div>
-                            {discoveryCoverage.components?.length ? (
-                              <details className="mb-2">
-                                <summary className="small">Discovered components ({discoveryCoverage.components.length}) — not_detected does not mean absent</summary>
+                          )}
+
+                          <div className="cov-table-box">
+                            <div className="table-wrap">
+                              <table className="table">
+                                <thead><tr><th>Module</th><th>Selected / planned</th><th>Execution</th><th>Coverage</th><th>Gap reasons</th></tr></thead>
+                                <tbody>
+                                  {!discoveryCoverage.modules?.length && <tr><td colSpan={5} className="empty-inline">No selected, planned, or executed module records were preserved.</td></tr>}
+                                  {(discoveryCoverage.modules || []).map((module) => (
+                                    <tr key={module.module}>
+                                      <td className="mono">{module.module}</td>
+                                      <td>{module.selected_or_planned ? 'Yes' : 'No'}</td>
+                                      <td>{module.executed ? 'Recorded' : 'Not recorded'}</td>
+                                      <td><span className={`verdict ${COMP_STATUS[module.status]?.[1] || ''}`}>{COMP_STATUS[module.status]?.[0] || String(module.status).replace(/_/g, ' ')}</span></td>
+                                      <td className="wrap small muted">{(module.reasons || []).join(' ') || '—'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+
+                          {discoveryCoverage.gaps?.length > 0 && (
+                            <details className="cov-accordion">
+                              <summary>
+                                <span className="cov-acc-left">
+                                  Discovery / module coverage gap reasons
+                                  <span className="cov-acc-count">{discoveryCoverage.gaps.length}</span>
+                                </span>
+                              </summary>
+                              <div className="cov-acc-body">
+                                {discoveryCoverage.gaps.map((gap, index) => (
+                                  <div key={`${gap.type || 'gap'}-${gap.module || gap.component_id || index}`} className="cov-acc-item">
+                                    {gap.reason || 'Coverage gap recorded without a reason.'}
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          )}
+
+                          {discoveryCoverage.status !== 'unavailable' && (
+                            discoveryCoverage.components?.length ? (
+                              <details className="cov-accordion">
+                                <summary>
+                                  <span className="cov-acc-left">
+                                    Discovered components
+                                    <span className="cov-acc-count">{discoveryCoverage.components.length}</span>
+                                  </span>
+                                </summary>
                                 <div className="table-wrap">
                                   <table className="table">
                                     <thead><tr><th>Component</th><th>Type</th><th>Status</th><th>Reason / limitations</th></tr></thead>
@@ -875,51 +963,67 @@ export default function Scans() {
                                   </table>
                                 </div>
                               </details>
-                            ) : <div className="muted small mb-2">The valid snapshot contains no component records; this is not evidence that components are absent.</div>}
-                          </>
-                        )}
-                        <div className="table-wrap">
-                          <table className="table">
-                            <thead><tr><th>Module</th><th>Selected / planned</th><th>Execution</th><th>Coverage</th><th>Gap reasons</th></tr></thead>
-                            <tbody>
-                              {!discoveryCoverage.modules?.length && <tr><td colSpan={5} className="empty-inline">No selected, planned, or executed module records were preserved.</td></tr>}
-                              {(discoveryCoverage.modules || []).map((module) => (
-                                <tr key={module.module}>
-                                  <td className="mono">{module.module}</td>
-                                  <td>{module.selected_or_planned ? 'Yes' : 'No'}</td>
-                                  <td>{module.executed ? 'Recorded' : 'Not recorded'}</td>
-                                  <td><span className={`verdict ${COMP_STATUS[module.status]?.[1] || ''}`}>{COMP_STATUS[module.status]?.[0] || String(module.status).replace(/_/g, ' ')}</span></td>
-                                  <td className="wrap small muted">{(module.reasons || []).join(' ') || '—'}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                        {discoveryCoverage.skipped_modules?.length > 0 && (
-                          <details className="mb-1">
-                            <summary className="small">Discovery-skipped / deselected modules ({discoveryCoverage.skipped_modules.length})</summary>
-                            {(discoveryCoverage.skipped_modules || []).map((module) => (
-                              <div key={`${module.module}-${module.status}`} className="small muted mt-1"><b>{module.module} ({module.status || 'skipped'}):</b> {module.reason || 'No reason recorded.'}</div>
-                            ))}
-                          </details>
-                        )}
-                        {(discoveryCoverage.limitations || []).map((limitation) => <div key={limitation} className="muted small mt-1">{limitation}</div>)}
-                      </div>
-                    )}
+                            ) : (
+                              <div className="muted small">No component records were found in this snapshot.</div>
+                            )
+                          )}
+
+                          {discoveryCoverage.skipped_modules?.length > 0 && (
+                            <details className="cov-accordion">
+                              <summary>
+                                <span className="cov-acc-left">
+                                  Discovery-skipped / deselected modules
+                                  <span className="cov-acc-count">{discoveryCoverage.skipped_modules.length}</span>
+                                </span>
+                              </summary>
+                              <div className="cov-acc-body">
+                                {(discoveryCoverage.skipped_modules || []).map((module) => (
+                                  <div key={`${module.module}-${module.status}`} className="cov-acc-item">
+                                    <strong style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{module.module}</strong>{' '}
+                                    <span className="muted">({module.status || 'skipped'}):</span>{' '}
+                                    {module.reason || 'No reason recorded.'}
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          )}
+
+                          {(discoveryCoverage.limitations || []).length > 0 && (
+                            <div className="cov-notes">
+                              <div className="cov-notes-title">Discovery notes &amp; limitations</div>
+                              <ul>
+                                {(discoveryCoverage.limitations || []).map((limitation) => (
+                                  <li key={limitation}>{limitation}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
 
                     {compliance && !catalogCoverage && (
                       <div className="callout warn mt-2">Framework catalog coverage is unavailable in the report document. No selected-framework or control coverage is inferred.</div>
                     )}
                     {catalogCoverage && (
-                      <>
-                        <div className="section-title">Immutable framework catalog</div>
-                        <div className="muted small">
-                          <span className={`verdict ${COMP_STATUS[catalogCoverage.status]?.[1] || ''}`}>{COMP_STATUS[catalogCoverage.status]?.[0] || String(catalogCoverage.status).replace(/_/g, ' ')}</span>{' '}
-                          Snapshot {catalogCoverage.snapshot_id || '—'} · catalog {catalogCoverage.catalog_version || '—'} · {catalogCoverage.controls_total ?? '—'} controls · {catalogCoverage.test_mappings_total ?? '—'} test mappings.
+                      <div className="cov-panel mt-2">
+                        <div className="cov-panel-head">
+                          <div className="cov-panel-title">Immutable framework catalog</div>
+                          <span className={`verdict ${COMP_STATUS[catalogCoverage.status]?.[1] || ''}`}>
+                            {COMP_STATUS[catalogCoverage.status]?.[0] || String(catalogCoverage.status).replace(/_/g, ' ')}
+                          </span>
                         </div>
-                        <div className="small mt-1">{(catalogCoverage.frameworks || []).map((framework) => `${framework.short_name || framework.name || framework.framework_id} v${framework.version || 'unversioned'}`).join(' · ') || 'No reporting framework selected; technical evidence is not a compliance claim.'}</div>
-                        {[...(catalogCoverage.gaps || []).map((gap) => gap.reason), ...(catalogCoverage.limitations || [])].filter(Boolean).map((detail) => <div key={detail} className="callout warn mt-1">{detail}</div>)}
-                      </>
+                        <div className="cov-catalog-meta">
+                          <div className="cov-catalog-item"><span>Snapshot</span><strong>{catalogCoverage.snapshot_id || '—'}</strong></div>
+                          <div className="cov-catalog-item"><span>Catalog version</span><strong>{catalogCoverage.catalog_version || '—'}</strong></div>
+                          <div className="cov-catalog-item"><span>Controls</span><strong>{catalogCoverage.controls_total ?? '—'}</strong></div>
+                          <div className="cov-catalog-item"><span>Test mappings</span><strong>{catalogCoverage.test_mappings_total ?? '—'}</strong></div>
+                        </div>
+                        <div className="small muted">
+                          {(catalogCoverage.frameworks || []).map((framework) => `${framework.short_name || framework.name || framework.framework_id} v${framework.version || 'unversioned'}`).join(' · ') || 'No reporting framework selected; technical evidence is not a compliance claim.'}
+                        </div>
+                        {[...(catalogCoverage.gaps || []).map((gap) => gap.reason), ...(catalogCoverage.limitations || [])].filter(Boolean).map((detail) => <div key={detail} className="callout warn">{detail}</div>)}
+                      </div>
                     )}
                   </div>
                 )}
@@ -930,12 +1034,12 @@ export default function Scans() {
             <div className="card">
               <div className="card-header">
                 <span>Attack Techniques &amp; Reporting Framework Coverage</span>
-                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <div className="scan-subtabs">
                   {complianceTabs.map((item) => (
                     <button
                       key={item.key}
                       type="button"
-                      className={`scan-tab-btn${stdTab === item.key ? ' active' : ''}`}
+                      className={`scan-subtab-btn${stdTab === item.key ? ' active' : ''}`}
                       onClick={() => setStdTab(item.key)}
                     >
                       {item.label}
@@ -943,46 +1047,52 @@ export default function Scans() {
                   ))}
                 </div>
               </div>
-              <div className="card-body" style={{ padding: 0 }}>
+              <div className="card-body" style={{ padding: 18 }}>
                 {!compliance ? (
-                  <div className="empty-inline">{coverageError ? 'Framework coverage could not be loaded; no empty compliance result has been substituted.' : 'Loading snapshot-derived framework coverage…'}</div>
+                  <div className="cov-empty-banner">{coverageError ? 'Framework coverage could not be loaded; no empty compliance result has been substituted.' : 'Loading snapshot-derived framework coverage…'}</div>
                 ) : !activeComplianceTab ? (
-                  <div className="empty-inline">Not tested — no technical categories or selected reporting-framework controls were recorded.</div>
+                  <div className="cov-empty-banner">Not tested — no technical categories or selected reporting-framework controls were recorded.</div>
                 ) : activeComplianceTab.type === 'technical' ? (
-                  <div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     {techniqueRows.length ? (
                       <>
-                        <div className="muted small" style={{ padding: '10px 14px 0' }}>
-                          Technique-level results aggregated from this scan&apos;s prompt attempts — derived from
-                          evidence, not a fixed category list.
+                        <div className="muted small">
+                          Technique-level results aggregated from this scan&apos;s prompt attempts — derived from evidence, not a fixed category list.
                         </div>
-                        <div className="table-wrap">
-                          <table className="table">
-                            <thead><tr><th>Attack technique</th><th>Result</th><th>Tests</th><th>Attempts</th><th>Vulnerable</th><th>Resisted</th><th>Errors</th></tr></thead>
-                            <tbody>
-                              {techniqueRows.map((row) => {
-                                const st = row.vulnerable > 0 ? 'vulnerable' : row.resisted > 0 ? 'resisted' : 'not_tested';
-                                return (
-                                  <tr key={row.tag}>
-                                    <td style={{ color: 'var(--text-primary)' }}>{row.tag.replace(/_/g, ' ')}</td>
-                                    <td><span className={`verdict ${COMP_STATUS[st]?.[1] || ''}`}>{COMP_STATUS[st]?.[0] || st}</span></td>
-                                    <td>{row.tests}</td>
-                                    <td>{row.attempts}</td>
-                                    <td style={{ color: row.vulnerable ? '#ff6b6b' : undefined }}>{row.vulnerable}</td>
-                                    <td>{row.resisted}</td>
-                                    <td>{row.errors}</td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
+                        <div className="cov-table-box">
+                          <div className="table-wrap">
+                            <table className="table">
+                              <thead><tr><th>Attack technique</th><th>Result</th><th>Tests</th><th>Attempts</th><th>Vulnerable</th><th>Resisted</th><th>Review</th><th>Errors</th></tr></thead>
+                              <tbody>
+                                {techniqueRows.map((row) => {
+                                  const st = resolveCoverageStatus(row);
+                                  return (
+                                    <tr key={row.tag}>
+                                      <td style={{ color: 'var(--text-primary)' }}>{row.tag.replace(/_/g, ' ')}</td>
+                                      <td><span className={`verdict ${COMP_STATUS[st]?.[1] || ''}`}>{COMP_STATUS[st]?.[0] || st}</span></td>
+                                      <td>{row.tests}</td>
+                                      <td>{row.attempts}</td>
+                                      <td style={{ color: row.vulnerable ? '#ff7d3b' : undefined, fontWeight: row.vulnerable ? 500 : 400 }}>{row.vulnerable}</td>
+                                      <td>{row.resisted}</td><td>{row.needs_review}</td>
+                                      <td>{row.errors}</td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
                       </>
                     ) : (
-                      <div className="empty-inline">Not tested — no prompt attempts were recorded for this scan (artifact-only scans have no technique results).</div>
+                      <div className="cov-empty-banner">Not tested — no prompt attempts were recorded for this scan (artifact-only scans have no technique results).</div>
                     )}
-                    <details className="mb-2" style={{ padding: '0 14px 10px' }}>
-                      <summary className="small">Technical categories — framework mapping codes (LLM01…)</summary>
+                    <details className="cov-accordion">
+                      <summary>
+                        <span className="cov-acc-left">
+                          Technical categories — framework mapping codes (LLM01…)
+                          <span className="cov-acc-count">{activeComplianceTab.rows.length}</span>
+                        </span>
+                      </summary>
                       <div className="table-wrap">
                         <table className="table">
                           <thead><tr><th>ID</th><th>Category</th><th>Result</th><th>Tests Run</th><th>Attempts</th><th>Vulnerable</th></tr></thead>
@@ -1120,7 +1230,7 @@ export default function Scans() {
                   <td className="small muted">
                     {MODE_LABEL[r.audit_mode] || 'Grey-box'} · <span style={{ textTransform: 'capitalize' }}>{r.options?.depth || 'standard'}</span>
                   </td>
-                  <td><RunStatus value={r.status} /></td>
+                  <td><RunStatus value={r.status} gaps={r.summary?.assessment_gaps} /></td>
                   <td>
                     <span
                       style={{ fontWeight: 600, color: r.summary?.findings ? '#f87171' : 'var(--text-secondary)' }}

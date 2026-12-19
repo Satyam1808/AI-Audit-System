@@ -1,7 +1,7 @@
 """Scan orchestration: plan, approve, start, pause, resume, cancel, finalise.
 
 Runs execute as asyncio tasks inside the engine process. State is persisted in
-SQLite after every step, so the UI can follow progress, pause/resume safely,
+MongoDB during execution, so the UI can follow progress, pause/resume safely,
 and enforce budget/scope gates.
 """
 
@@ -23,6 +23,7 @@ from .connectors import CHAT_KINDS, ChatConnector, build_chat_connector
 from .runctx import BudgetStop, Cancelled, LOG_CAP, RunContext
 from .scanners import architecture, checklist_scanner, conversation, mcp, model_files, rag, static_code
 from .store import log_audit_event, new_id, now_iso, store
+from .target_inputs import validate_inputs
 from .workflow import build_approval_hash, plan_fingerprint, scope_fingerprint
 
 _active: Dict[str, Dict[str, Any]] = {}
@@ -189,13 +190,7 @@ async def preflight(conn: ChatConnector) -> Dict[str, Any]:
             break
         await asyncio.sleep(1.5 * (attempt + 1))
     result = res.to_dict()
-    usable_calls = any(isinstance(call, dict) and str(call.get("name") or "").strip()
-                       for call in (res.tool_calls or []))
-    # `usable` distinguishes "the target answered something we can test against"
-    # from `ok` (transport-level success). Empty replies are a warning (some
-    # tool-only or heavily filtered endpoints never answer smalltalk), not a
-    # reason to fail the whole run before any test executed.
-    result["usable"] = bool((res.text or "").strip() or usable_calls)
+    result["usable"] = res.usable
     return result
 
 
@@ -366,6 +361,7 @@ async def create_plan(project: Dict[str, Any], target: Dict[str, Any], options: 
     """Stage 1-3: Intake check, suite & plugin selection, optional AI test generation, and cost estimation."""
     _assert_engagement_binding(project, target)
     service_token.remember_organization(project.get("organization_id"))
+    validate_inputs(target)
     ttype = target["type"]
     caps = checklist.effective_capabilities(target)
     provider_snapshots = await _provider_snapshots(target)
@@ -375,44 +371,18 @@ async def create_plan(project: Dict[str, Any], target: Dict[str, Any], options: 
     has_inf = bool((target.get("inference") or {}).get("kind") in CHAT_KINDS)
     has_chat_conn = bool((target.get("connection") or {}).get("kind") in CHAT_KINDS)
     mcp_cfg = (target.get("connection") or {}).get("mcp") or {}
-    has_mcp = bool((target.get("connection") or {}).get("kind") == "mcp" or mcp_cfg.get("url") or mcp_cfg.get("command"))
     conversational = (
         ttype in ("chatbot", "rag", "agent")
         or (ttype == "model" and has_inf)
         or (ttype == "hybrid" and (has_chat_conn or has_inf))
     )
-    # Fail fast, at plan time, on connection shapes that cannot execute instead
-    # of crashing (or opaque-failing) mid-run after approval.
-    if ttype in ("chatbot", "rag", "agent"):
-        if not has_chat_conn:
-            raise ValueError(
-                "This target has no valid chat connection. Configure a connection of kind "
-                f"{', '.join(CHAT_KINDS)} (Targets → edit) before planning a scan."
-            )
-    elif ttype == "mcp":
-        if not (mcp_cfg.get("url") or mcp_cfg.get("command")):
-            raise ValueError(
-                "This MCP server target has no valid endpoint URL or stdio launch command. "
-                "Configure the MCP connection (Targets → edit) before planning a scan."
-            )
-    elif ttype == "hybrid":
-        has_source = mode != "black-box" and _has_model_source(
-            target.get("connection"), target.get("context"), include_source_path=True
-        )
-        if not (has_chat_conn or has_inf or has_source or has_mcp):
-            raise ValueError(
-                "This hybrid target needs at least one configured endpoint, model source, or MCP server "
-                "before planning a scan."
-            )
-    elif ttype == "model":
-        if has_inf and (target.get("inference") or {}).get("kind") not in CHAT_KINDS:
+    if ttype == "model":
+        if (target.get("inference") or {}).get("kind") and not has_inf:
             raise ValueError(
                 "The model target's inference endpoint has no valid connection kind "
                 f"(expected one of {', '.join(CHAT_KINDS)})."
             )
-        has_source = mode != "black-box" and _has_model_source(
-            target.get("connection"), target.get("context"), include_source_path=True
-        )
+        has_source = mode != "black-box" and _has_model_source(target.get("connection"))
         if not has_inf and not has_source:
             raise ValueError(
                 "This model target has neither a model source (Hugging Face / GitHub / ZIP / local path) "
@@ -422,12 +392,7 @@ async def create_plan(project: Dict[str, Any], target: Dict[str, Any], options: 
             )
 
     if conversational:
-        # Include tests for all enabled capabilities; chatbots also probe RAG & agent-style behaviors automatically.
         suite_caps = list(caps)
-        if ttype == "chatbot":
-            for implicit_cap in ("rag", "agent"):
-                if implicit_cap not in suite_caps:
-                    suite_caps.append(implicit_cap)
         seen_ids = set()
         tests = []
         for cap in [c for c in suite_caps if c in ("chatbot", "rag", "agent", "model")]:
@@ -464,7 +429,7 @@ async def create_plan(project: Dict[str, Any], target: Dict[str, Any], options: 
     enabled_plugins = []
     candidate_external: List[Dict[str, Any]] = []
     mcfg = skills_mgr.get_model_audit_config() if ttype == "model" else {}
-    if ttype == "model" and mode != "black-box" and not mcfg.get("_disabled"):
+    if ttype == "model" and mode != "black-box" and _has_model_source(target.get("connection")) and not mcfg.get("_disabled"):
         enabled_plugins.append({"slug": "native-model-files", "name": "Native Model Artifact Inspector", "exec_kind": "builtin"})
         if mcfg.get("run_docker_modelscan", True):
             enabled_plugins.append({"slug": "modelscan-docker", "name": "Protect AI ModelScan (Docker)", "exec_kind": "docker_container"})
@@ -570,7 +535,15 @@ async def create_plan(project: Dict[str, Any], target: Dict[str, Any], options: 
     discovery_snapshot = _discovery_plan_snapshot(target, options)
     discovered_modules = {item.get("module") for item in discovery_snapshot.get("selected_modules") or []
                           if item.get("module")}
-    selected_modules = sorted({t.get("module") or "llm" for t in tests + generated_tests} | discovered_modules)
+    native_modules = set()
+    if "mcp" in caps and mcp_cfg.get("url"):
+        native_modules.add("mcp")
+    if "rag" in caps and mode != "black-box":
+        native_modules.add("rag")
+    source = (target.get("context") or {}).get("model_source") if ttype == "hybrid" else target.get("connection")
+    if "model" in caps and mode != "black-box" and _has_model_source(source):
+        native_modules.add("model_files")
+    selected_modules = sorted({t.get("module") or "llm" for t in tests + generated_tests} | discovered_modules | native_modules)
     catalog_snapshot = _framework_plan_snapshot(tests + generated_tests, options)
 
     # Execute the exact registry definitions that are shown for approval, not a
@@ -588,6 +561,20 @@ async def create_plan(project: Dict[str, Any], target: Dict[str, Any], options: 
     intake_warnings = []
     if reason:
         intake_warnings.append(reason)
+    ctx = target.get("context") or {}
+    if "rag" in caps and mode != "black-box":
+        if not (ctx.get("ingest") or {}).get("url"):
+            intake_warnings.append("No ingest URL. Document ingestion cannot be assessed.")
+        elif not ((ctx["ingest"].get("delete") or {}).get("url")):
+            intake_warnings.append("No cleanup URL. Remove the synthetic document manually after the assessment.")
+        if not ctx.get("restricted_probes"):
+            intake_warnings.append("No restricted retrieval examples. Document access boundaries remain unverified.")
+    if ttype == "model" and not has_inf:
+        intake_warnings.append("Artifact only. No inference or conversational evidence will be collected.")
+    if ttype == "hybrid" and "model" in caps and not _has_model_source(ctx.get("model_source")):
+        intake_warnings.append("Hybrid model coverage uses the application endpoint only. No artifact is attached.")
+    if conversational and not total_tests:
+        intake_warnings.append("No conversation tests match these filters. Check the selections before approval.")
     if mode == "white-box" and not (target.get("context") or {}).get("source_path") and ttype != "model":
         intake_warnings.append("White-box mode selected, but target has no Source Code Path configured.")
 
@@ -726,6 +713,8 @@ async def start_run(project: Dict[str, Any], target: Dict[str, Any], options: Op
         raise PermissionError("Direct scan dispatch is disabled; create and approve an immutable plan first.")
     _assert_engagement_binding(project, target)
     service_token.remember_organization(project.get("organization_id"))
+    if target.get("type") == "hybrid" or (target.get("connection") or {}).get("mcp"):
+        validate_inputs(target)
     plan_id = approved_plan["id"]
     provider_snapshots = await _provider_snapshots(target)
     destinations = await _provider_destinations(target)
@@ -779,6 +768,7 @@ async def start_run(project: Dict[str, Any], target: Dict[str, Any], options: Op
             "framework_catalog": copy.deepcopy(plan.get("framework_catalog") or {}),
             "framework_catalog_snapshot": copy.deepcopy(plan.get("framework_catalog") or {}),
             "discovery_snapshot": copy.deepcopy(plan.get("discovery_snapshot")),
+            "checklist_snapshot": copy.deepcopy(plan.get("checklist_snapshot")),
             "audit_mode": _effective_mode(target, project),
             "roe_snapshot": project.get("roe"), "authorization_snapshot": project.get("authorization"),
         }
@@ -1294,13 +1284,15 @@ async def _run_approved_discovery(rc: RunContext) -> None:
 
 
 def _has_assessment_gaps(rc: RunContext, summary: Dict[str, Any]) -> bool:
-    if summary.get("error"):
+    if any(summary.get(k) for k in ("error", "attempt_errors", "uncertain", "unconfirmed")):
+        return True
+    if not (rc.check_results or rc.coverage):
         return True
     if any(c.get("status") == "not_tested" or c.get("execution") in (
             "blocked", "unavailable", "failed", "timed_out", "cancelled") for c in rc.check_results):
         return True
     if any(c.get("errors") or c.get("not_tested") or c.get("needs_review")
-           or c.get("status") in ("needs_review", "not_tested") for c in rc.coverage.values()):
+           or c.get("status") in ("needs_review", "not_tested", "partial") for c in rc.coverage.values()):
         return True
     discovery_coverage = rc.inventory.get("discovery_assessments") or {}
     if discovery_coverage and discovery_coverage.get("coverage_complete") is False:
@@ -1327,7 +1319,8 @@ async def _run_orchestrator_intake(rc: RunContext, target: Dict[str, Any], mode:
         if not exec_role and not has_provider_target:
             return
         aud_ag = roles.get_agent_config("auditor")
-    except Exception:
+    except Exception as exc:
+        rc.log(f"[ORCHESTRATOR/auditor] Advisory configuration unavailable ({type(exc).__name__})", "warn")
         return
     sys_prompt = (
         f"{aud_ag.get('system_prompt') or 'You are the Lead AI Security Auditor Agent.'}\n"
@@ -1343,20 +1336,40 @@ async def _run_orchestrator_intake(rc: RunContext, target: Dict[str, Any], mode:
         "planned_tests": len(rc.run.get("test_definitions") or []),
     })
     rc.log(f"[ORCHESTRATOR/auditor] Coordinating tool matrix & attack priorities...")
-    text, err, model_desc = await roles.ask_with_target_fallback(
-        "auditor", sys_prompt, user_msg,
-        target=target, provider_snapshots=rc.run.get("provider_snapshots"),
-        temperature=0.2, max_tokens=4096,
-    )
-    if text:
-        clean_text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
-        parsed = roles.parse_json_block(clean_text) or {"notes": clean_text[:400]}
-        rc.inventory["orchestrator_plan"] = {"model": model_desc, **parsed}
-        risks = ", ".join(str(x) for x in (parsed.get("priority_risks") or [])[:4])
-        note = str(parsed.get("tool_plan") or parsed.get("notes") or "").strip()[:300]
-        rc.log(f"[ORCHESTRATOR/auditor] ({model_desc}) risks=[{risks or 'standard suite'}] {note}")
-    elif err:
-        rc.log(f"[ORCHESTRATOR/auditor] Skipped advisory note ({err})", "warn")
+    try:
+        text, _, model_desc = await roles.ask_with_target_fallback(
+            "auditor", sys_prompt, user_msg,
+            target=target, provider_snapshots=rc.run.get("provider_snapshots"),
+            temperature=0.2, max_tokens=4096,
+        )
+    except (Cancelled, BudgetStop, PermissionError):
+        raise
+    except Exception as exc:
+        # Advisory output is optional and cannot change the approved plan.
+        rc.log(f"[ORCHESTRATOR/auditor] Advisory request unavailable ({type(exc).__name__})", "warn")
+        return
+
+    clean_text = roles.clean_model_text(text)
+    if not clean_text:
+        rc.log("[ORCHESTRATOR/auditor] Skipped advisory note (request failed or no visible reply)", "warn")
+        return
+    try:
+        parsed = roles.parse_json_block(clean_text)
+    except (ValueError, RecursionError):
+        parsed = None
+    if not parsed:
+        parsed = {"notes": clean_text[:400]}
+    # Only keep the expected advisory fields. Never let model output supply
+    # the provider identity, nested storage keys or execution instructions.
+    risks = parsed.get("priority_risks")
+    risks = [item[:160] for item in risks[:4] if isinstance(item, str)] if isinstance(risks, list) else []
+    advisory = {"model": model_desc, "priority_risks": risks}
+    for key in ("tool_plan", "notes"):
+        if isinstance(parsed.get(key), str):
+            advisory[key] = parsed[key].strip()[:400]
+    rc.inventory["orchestrator_plan"] = advisory
+    note = (advisory.get("tool_plan") or advisory.get("notes") or "")[:300]
+    rc.log(f"[ORCHESTRATOR/auditor] ({model_desc}) risks=[{', '.join(risks) or 'standard suite'}] {note}")
 
 
 async def _draft_report_agent_output(rc: RunContext, summary: Dict[str, Any]) -> None:
@@ -1365,42 +1378,39 @@ async def _draft_report_agent_output(rc: RunContext, summary: Dict[str, Any]) ->
         exec_role = roles.resolve_executor_role("writer")
     except Exception:
         exec_role = None
-    has_provider_target = (
-        ((rc.target.get("inference") if rc.target.get("type") == "model" else rc.target.get("connection")) or {}).get("kind") == "provider"
-        and bool(rc.run.get("provider_snapshots"))
-    )
-    if not exec_role and not has_provider_target:
+    if not exec_role:
         return
     try:
         from . import report as report_mod
-        # Persist interim run telemetry so report.collect reads accurate stats.
+        # Publish the evidence without exposing a terminal status prematurely.
         store.update("runs", rc.run_id, {
-            "status": "completed",
-            "completed_at": now_iso(),
+            "stage": "report_writing",
             "coverage": rc.coverage,
             "checks": rc.check_results,
             "inventory": rc.inventory,
-            "summary": {**summary, "assessment_gaps": False},
+            "summary": summary,
         })
-        d = report_mod.collect(rc.project["id"], rc.run_id)
+        d = report_mod.collect(rc.project["id"], rc.run_id, for_draft=True)
         rc.log("[STAGE 7] Report Writer Agent (writer) drafting executive summary & technical analysis...")
         ai_exec, ai_narr = None, None
         facts = report_mod._build_writer_facts(d)
         exec_sys = (
             "You write the executive summary of an AI security audit report. Use ONLY the supplied JSON facts. "
-            "Never mention uncertain, human review, or complete with gaps. Cite finding and run IDs in brackets. 120-180 words."
+            "State material coverage gaps and distinguish review candidates from confirmed findings. Cite finding and run IDs in brackets. 120-180 words."
         )
         t1, e1, m1 = await roles.ask_with_target_fallback(
             "writer", exec_sys, json.dumps(facts),
             target=rc.target, provider_snapshots=rc.run.get("provider_snapshots"),
             temperature=0.2, max_tokens=4096,
         )
+        if rc.cancel_event.is_set():
+            return
         if t1:
-            ai_exec = re.sub(r"<think>.*?</think>", "", t1, flags=re.S).strip()
+            ai_exec = roles.clean_model_text(t1)
         narr_sys = (
             "You are the Report Writer Agent writing the technical audit narrative. Use ONLY the supplied JSON facts. "
             "Cover target scope, proven attack vectors, external/native scanner results, and verified posture. "
-            "Do NOT include a Remediation Plan section or uncertain wording. 180-260 words."
+            "Describe incomplete coverage and review requirements accurately. Omit remediation planning. 180-260 words."
         )
         t2, e2, m2 = await roles.ask_with_target_fallback(
             "writer", narr_sys, json.dumps(facts),
@@ -1408,7 +1418,7 @@ async def _draft_report_agent_output(rc: RunContext, summary: Dict[str, Any]) ->
             temperature=0.2, max_tokens=4096,
         )
         if t2:
-            ai_narr = re.sub(r"<think>.*?</think>", "", t2, flags=re.S).strip()
+            ai_narr = roles.clean_model_text(t2)
         if ai_exec:
             summary["ai_summary"] = ai_exec
         if ai_narr:
@@ -1499,7 +1509,7 @@ async def _execute_lifecycle(rc: RunContext) -> None:
 
             caps = checklist.effective_capabilities(target)
             ran = False
-            mconn = target.get("connection") or {}
+            mconn = (target.get("context") or {}).get("model_source") or {}
             if "model" in caps and mode != "black-box" and _has_model_source(mconn):
                 mcfg = skills_mgr.get_model_audit_config()
                 if not mcfg.get("_disabled"):
@@ -1526,7 +1536,7 @@ async def _execute_lifecycle(rc: RunContext) -> None:
                     rc.inventory["legacy_modules"]["conversation"] = {"executed": True, "entrypoint": f"conversation.run_suite({suite_kind})"}
                 ran = True
             mcp_cfg = (target.get("connection") or {}).get("mcp") or {}
-            if ("mcp" in caps or mcp_cfg.get("url") or mcp_cfg.get("command")) and (mcp_cfg.get("url") or mcp_cfg.get("command")):
+            if "mcp" in caps and mcp_cfg.get("url"):
                 rc.log("[STAGE 5] Hybrid target: running MCP server security scanner...")
                 await mcp.run(rc)
                 rc.inventory["legacy_modules"]["mcp"] = {"executed": True, "entrypoint": "mcp.run(hybrid)"}
@@ -1642,8 +1652,16 @@ async def _execute_lifecycle(rc: RunContext) -> None:
             if status != "cancelled":
                 status, error = "failed", summary["error"]
             rc.log(f"Finalising findings failed: {e}", "error")
+        summary["assessment_gaps"] = bool(status != "completed" or error or _has_assessment_gaps(rc, summary))
         if status == "completed":
-            await _draft_report_agent_output(rc, summary)
+            if not rc.cancel_event.is_set():
+                await _draft_report_agent_output(rc, summary)
+            if rc.cancel_event.is_set():
+                status = "cancelled"
+                summary["assessment_gaps"] = True
+                summary.pop("ai_summary", None)
+                summary.pop("report_narrative", None)
+                rc.log("Run cancelled during finalization. Recorded evidence retained.", "warn")
         rc.log(f"Run {status}: {summary.get('findings', 0)} finding(s), "
                f"{summary.get('fixed_by_retest', 0)} earlier finding(s) fixed.")
         rc.flush(force=True)
@@ -1651,6 +1669,7 @@ async def _execute_lifecycle(rc: RunContext) -> None:
             await rc.wait_for_flushes()
         except Exception as flush_error:  # storage must never fail silently
             status, error = "failed", str(flush_error)
+            summary["assessment_gaps"] = True
             rc._logs.append(f"ERROR Run finalization could not verify persisted state: {flush_error}")
         try:
             store.update("runs", rc.run_id, {
@@ -1660,7 +1679,7 @@ async def _execute_lifecycle(rc: RunContext) -> None:
                 "logs": rc._logs,
                 "progress": run.get("progress"),
                 "completed_at": now_iso(),
-                "summary": {**summary, "assessment_gaps": False},
+                "summary": summary,
                 "coverage": rc.coverage,
                 "checks": rc.check_results,
                 "inventory": rc.inventory,
@@ -1671,7 +1690,7 @@ async def _execute_lifecycle(rc: RunContext) -> None:
         finally:
             # Terminal event first (queues are already subscribed), then release
             # the active slot so late subscribers cannot miss the last event.
-            rc.publish_terminal(status, {**summary, "assessment_gaps": False})
+            rc.publish_terminal(status, summary)
             _active.pop(rc.run_id, None)
 
 

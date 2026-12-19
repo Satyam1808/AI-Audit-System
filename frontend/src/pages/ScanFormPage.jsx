@@ -228,6 +228,15 @@ export function ImmutablePlanPreview({ plan, frameworkSelectionRequested }) {
         {plan.estimates?.estimated_requests ?? '—'} estimated request(s),{' '}
         {Array.isArray(plan.generated_tests) ? generatedTests.length : '—'} generated test(s).
       </div>
+      {plan.checklist_snapshot && (
+        <div className="small mt-1">
+          {plan.checklist_snapshot.total_applicable} applicable controls across {planList(plan.checklist_snapshot.capabilities)}.
+          {Number.isInteger(plan.checklist_snapshot.mapped_controls) && (
+            <> {plan.checklist_snapshot.mapped_controls} have a defined evidence mapping. Actual coverage depends on the run.</>
+          )}
+          {' '}The test count covers conversation cases. Native checks and checklist evidence are counted separately.
+        </div>
+      )}
       <div className="small mt-1 mono"><b>Plan SHA-256:</b> {planContentHash(plan) || 'Unavailable — approval disabled'}</div>
       <div className="small mt-1"><b>Backend-selected suites:</b> {planList(plan.selected_suites)}</div>
       <div className="small mt-1"><b>Backend-selected modules:</b> {planList(plan.selected_modules)}</div>
@@ -428,7 +437,7 @@ export default function ScanFormPage() {
   // audit mode; black-box alone has nothing to send prompts to.
   const isConversationalModel = selectedTarget?.type === 'model'
     && Boolean(selectedTarget?.inference?.kind);
-  const isLegacyTarget = false;
+  const isLegacyTarget = Boolean(selectedTarget?.connection?.mcp?.command);
   const isArtifactOnly = (selectedTarget?.type === 'mcp')
     || (selectedTarget?.type === 'model' && !isConversationalModel);
   const strategyOptions = (Array.isArray(testLibrary?.strategies) && testLibrary.strategies.length)
@@ -549,8 +558,8 @@ export default function ScanFormPage() {
       }
       if (selectedTarget?.type === 'mcp') {
         const mcp = selectedTarget.connection?.mcp || selectedTarget.connection || {};
-        if (!mcp.url && !mcp.command) {
-          return 'This MCP target has no server URL or stdio command configured. Fix it on the Targets page before scanning.';
+        if (!mcp.url || mcp.command) {
+          return 'This MCP target needs a hosted URL. Fix it on the Targets page before scanning.';
         }
       } else if (selectedTarget?.type === 'model') {
         const inference = selectedTarget.inference || {};
@@ -756,7 +765,7 @@ export default function ScanFormPage() {
 
                   {isLegacyTarget && (
                     <div className="callout warn mt-2" role="alert">
-                      <b>Disabled legacy target.</b> MCP targets are retained for historical evidence only and cannot be tested or scanned.
+                      <b>Disabled legacy target.</b> Local MCP commands are disabled. Edit this target to use a hosted URL.
                     </div>
                   )}
                   {selectedTarget && (
@@ -805,7 +814,7 @@ export default function ScanFormPage() {
               </div>
               {isArtifactOnly ? (
                 <div className="callout warn mb-2" role="alert">
-                  <b>Artifact-only scan.</b>{' '}
+                  <b>{selectedTarget?.type === 'mcp' ? 'MCP protocol assessment.' : 'Artifact-only scan.'}</b>{' '}
                   {selectedTarget?.type === 'model' && !selectedTarget?.inference?.kind ? (
                     <>
                       This model target has <b>no inference endpoint</b>, so none of the behavioural prompt tests
@@ -816,9 +825,7 @@ export default function ScanFormPage() {
                     </>
                   ) : (
                     <>
-                      <strong>{TYPE_LABELS[selectedTarget?.type]}</strong> scans primarily inspect artifacts, protocol
-                      schemas, dependencies, secrets, and supply-chain risks rather than multi-turn conversational
-                      jailbreaks.
+                      This target has no chat interface. Review protocol evidence and any untested controls separately.
                     </>
                   )}
                 </div>

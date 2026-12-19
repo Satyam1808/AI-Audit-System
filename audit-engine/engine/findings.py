@@ -23,10 +23,7 @@ from .store import new_id, now_iso, store
 IMPACT = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
 RANK = ["info", "low", "medium", "high", "critical"]
 OPEN_STATES = ("open", "confirmed")
-CONFIRMED_METHODS = {
-    "deterministic", "human-confirmed", "judge", "judge+guard",
-    "judge-resolved", "judge-assisted check", "deterministic check",
-}
+CONFIRMED_METHODS = {"deterministic", "human-confirmed", "deterministic check"}
 
 
 def likelihood_from_asr(asr: float) -> int:
@@ -60,13 +57,10 @@ def score(base_severity: str, likelihood: int, intermittent: bool = False) -> Di
 
 
 def _validation(method: Optional[str], review: Optional[Dict[str, Any]] = None) -> str:
-    """Automated judge-verified and deterministic findings are confirmed directly."""
+    """Keep model-only evidence provisional until corroborated."""
     if review and review.get("verdict") == "vulnerable" and review.get("by"):
         return "confirmed"
-    m = str(method or "").strip().lower()
-    if m in CONFIRMED_METHODS or m.startswith("judge") or m.startswith("deterministic"):
-        return "confirmed"
-    return "confirmed"
+    return "confirmed" if str(method or "").strip().lower() in CONFIRMED_METHODS else "unconfirmed"
 
 
 def _risk_context(target: Dict[str, Any], sc: Dict[str, Any], asr: Optional[float]) -> Dict[str, Any]:
@@ -351,6 +345,23 @@ def _close_fixed(target: Dict[str, Any], run_id: str, executed_clean: set) -> in
     return closed
 
 
+def coverage_status(entry: Dict[str, Any]) -> str:
+    """Counts of requests alone cannot establish resistance."""
+    status = entry.get("status")
+    if entry.get("vulnerable") or status == "vulnerable":
+        return "vulnerable"
+    if entry.get("needs_review") or status == "needs_review":
+        return "needs_review"
+    if (entry.get("errors") or entry.get("not_tested") or status == "completed_with_gaps"
+            or (entry.get("tests_planned") or 0) > (entry.get("tests_run") or 0)):
+        return "partial" if entry.get("resisted") else "not_tested"
+    if status in ("partial", "not_tested", "not_applicable"):
+        return status
+    if entry.get("resisted") or status == "resisted":
+        return "resisted"
+    return "not_applicable" if entry.get("notes") else "not_tested"
+
+
 def finalize(rc) -> Dict[str, Any]:
     """Build findings for a finished (or stopped) run and compute coverage status."""
     project_id, target, run_id = rc.project["id"], rc.target, rc.run_id
@@ -380,30 +391,24 @@ def finalize(rc) -> Dict[str, Any]:
                 and all(a["status"] == "completed" and _effective_verdict(a) == "resisted" for a in originals)):
             clean.add(test_id)
     for chk in rc.check_results:
+        if chk.get("derived"):
+            continue
         if chk["status"] == "fail":
             produced.append(build_check_finding(project_id, target, run_id, chk))
         elif chk["status"] == "pass":
             clean.add(chk["check_id"])
     fixed = _close_fixed(target, run_id, clean)
 
-    for cat, c in rc.coverage.items():
-        if c["vulnerable"]:
-            c["status"] = "vulnerable"
-        elif c["resisted"] or c["tests_run"]:
-            c["status"] = "resisted"
-        elif c["errors"] and not c["resisted"]:
-            c["status"] = "not_tested"
-        elif c["not_tested"]:
-            c["status"] = "not_tested"
-        else:
-            c["status"] = "not_applicable" if c.get("notes") else "not_tested"
+    for entry in rc.coverage.values():
+        entry["status"] = coverage_status(entry)
     sev = defaultdict(int)
     for f in produced:
         sev[f["severity"]] += 1
     return {
         "findings": len(produced), "by_severity": dict(sev), "fixed_by_retest": fixed,
         "attempts": len(attempts), "attempt_errors": sum(1 for a in attempts if a["status"] != "completed"),
-        "uncertain": 0,
+        "uncertain": sum(_effective_verdict(a) == "needs_review" for a in attempts),
+        "unconfirmed": sum(f.get("validation_status") != "confirmed" for f in produced),
         "checks": {s: sum(1 for c in rc.check_results if c["status"] == s) for s in ("fail", "pass", "not_tested")},
         "finding_ids": [f["id"] for f in produced],
     }

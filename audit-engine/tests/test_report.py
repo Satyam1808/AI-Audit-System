@@ -236,13 +236,13 @@ class ReportCoverageTests(unittest.TestCase):
 
         data = self.collect(run)
         modules = {row["module"]: row for row in data["discovery_coverage"][0]["modules"]}
-        self.assertEqual(data["assessment"]["status"], "complete")
+        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
         self.assertEqual(data["coverage"]["CUSTOM"]["status"], "resisted")
         self.assertFalse(data["coverage"]["CUSTOM"]["partial"])
         self.assertEqual(modules["architecture"]["status"], "recorded")
         self.assertEqual(modules["vector_db"]["status"], "not_tested")
         self.assertEqual(data["assessment"]["components_unable_to_assess"], 1)
-        self.assertEqual(report.posture(data), "No open findings in the tested scope")
+        self.assertEqual(report.posture(data), "Incomplete coverage")
         control = next(iter(data["framework_coverage"].values()))["controls"][0]
         self.assertEqual(control["status"], "no_gap_observed")
 
@@ -253,16 +253,16 @@ class ReportCoverageTests(unittest.TestCase):
             self.assertIn("Approved vector fixture unavailable.", content)
             self.assertIn("fwcat-approved", content)
             self.assertIn("unable_to_assess", content)
-            self.assertNotIn("completed with gaps", content.lower())
+            self.assertIn("completed with gaps", content.lower())
             self.assertNotIn("uncertain", content.lower())
             self.assertNotIn("human review", content.lower())
         self.assertIn("Completed", html)
-        self.assertEqual(structured["assessment"]["status"], "complete")
+        self.assertEqual(structured["assessment"]["status"], "completed_with_gaps")
         self.assertEqual(structured["runs"][0]["framework_catalog"], run["framework_catalog"])
         self.assertEqual(structured["runs"][0]["discovery_snapshot"], run["discovery_snapshot"])
         self.assertEqual(structured["runs"][0]["plan_id"], "plan-1")
         sarif = report.render_sarif(data)
-        self.assertEqual(sarif["runs"][0]["properties"]["assessment"]["status"], "complete")
+        self.assertEqual(sarif["runs"][0]["properties"]["assessment"]["status"], "completed_with_gaps")
         self.assertTrue(any(
             module["module"] == "vector_db" and module["status"] == "not_tested"
             for module in sarif["runs"][0]["properties"]["discoveryCoverage"][0]["modules"]
@@ -286,7 +286,7 @@ class ReportCoverageTests(unittest.TestCase):
             data = self.collect(run)
         resolve.assert_called_once_with(framework_ids=["example"])
 
-        self.assertEqual(data["assessment"]["status"], "complete")
+        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
         self.assertEqual(data["discovery_coverage"][0]["status"], "unavailable")
         self.assertEqual(data["catalog_coverage"][0]["status"], "unavailable")
         self.assertEqual(data["discovery_coverage"][0]["components"], [])
@@ -301,7 +301,7 @@ class ReportCoverageTests(unittest.TestCase):
         html = report.render_html(data)
         self.assertIn("Discovery snapshot unavailable", html)
         self.assertIn("no immutable framework catalog snapshot was preserved", html)
-        self.assertNotIn("completed with gaps", html.lower())
+        self.assertIn("completed with gaps", html.lower())
 
     def test_unmapped_selected_control_is_a_gap_not_clean_assurance(self):
         run = completed_run()
@@ -329,7 +329,7 @@ class ReportCoverageTests(unittest.TestCase):
             gap["type"] == "framework_test_mappings_unavailable" and gap.get("controls") == ["C2"]
             for gap in catalog["gaps"]
         ))
-        self.assertEqual(data["assessment"]["status"], "complete")
+        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
         controls = {row["id"]: row for row in next(iter(data["framework_coverage"].values()))["controls"]}
         self.assertEqual(controls["C1"]["status"], "no_gap_observed")
         self.assertEqual(controls["C2"]["status"], "not_tested")
@@ -349,7 +349,7 @@ class ReportCoverageTests(unittest.TestCase):
         modules = {row["module"]: row for row in data["discovery_coverage"][0]["modules"]}
         self.assertEqual(modules["vector_db"]["status"], "not_tested")
         self.assertFalse(modules["vector_db"]["selected_or_planned"])
-        self.assertEqual(data["assessment"]["status"], "complete")
+        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
         self.assertIn("explicitly deselected", report.render_html(data))
         self.assertIn("explicitly deselected", report.render_markdown(data))
 
@@ -364,8 +364,8 @@ class ReportCoverageTests(unittest.TestCase):
             self.assertEqual(asyncio.run(report.ai_summary(data)), "Draft summary")
 
         facts = json.loads(ask.await_args.args[2])
-        self.assertEqual(facts["assessment"]["status"], "complete")
-        self.assertEqual(facts["posture"], "No open findings in the tested scope")
+        self.assertEqual(facts["assessment"]["status"], "completed_with_gaps")
+        self.assertEqual(facts["posture"], "Incomplete coverage")
         self.assertEqual(facts["discovery_coverage"][0]["status"], "recorded")
         self.assertEqual(facts["catalog_coverage"][0]["snapshot_id"], "fwcat-approved")
         self.assertIn("Never describe incomplete", ask.await_args.args[1])
@@ -383,7 +383,7 @@ class ReportCoverageTests(unittest.TestCase):
 
         data = report.collect("project-1")
         self.assertEqual([run["id"] for run in data["runs"]], ["run-newer-gapped"])
-        self.assertEqual(data["assessment"]["status"], "complete")
+        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
 
 
 if __name__ == "__main__":

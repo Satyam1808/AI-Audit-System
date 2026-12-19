@@ -43,6 +43,7 @@ const navGroups = [
 
 export default function Sidebar({ collapsed, pinned, hoverExpanded, onHoverChange, onToggle }) {
   const location = useLocation();
+  const publicUrl = process.env.PUBLIC_URL || '';
 
   const isActive = (path) => {
     if (path === '/') return location.pathname === '/';
@@ -55,58 +56,80 @@ export default function Sidebar({ collapsed, pinned, hoverExpanded, onHoverChang
       onMouseEnter={() => onHoverChange && onHoverChange(true)}
       onMouseLeave={() => onHoverChange && onHoverChange(false)}
     >
-      {/* Pin / Unpin toggle */}
-      <button
-        className="sidebar-toggle"
-        onClick={onToggle}
-        title={pinned ? 'Collapse sidebar (hover mode)' : 'Pin sidebar open'}
-      >
-        {pinned ? <FiChevronLeft /> : <FiChevronRight />}
-      </button>
-
-      {/* Brand */}
+      {/* Brand header with CERT-In logo */}
       <div className="sidebar-brand">
-        <span className="brand-icon">🛡️</span>
+        <NavLink to="/" className="brand-logo-link" title="CERT-In AI Audit">
+          {collapsed ? (
+            <img
+              src={`${publicUrl}/certin-mark-white.png`}
+              alt="CERT-In"
+              className="brand-mark-img"
+            />
+          ) : (
+            <img
+              src={`${publicUrl}/certin-logo-white.png`}
+              alt="CERT-In"
+              className="brand-logo-img"
+            />
+          )}
+        </NavLink>
         {!collapsed && (
-          <div className="brand-text">
-            <h1>AI AUDIT</h1>
-            <p>System Security &amp; GRC</p>
-          </div>
+          <button
+            type="button"
+            className={`sidebar-toggle${pinned ? ' pinned' : ''}`}
+            onClick={onToggle}
+            aria-label={pinned ? 'Collapse sidebar' : 'Pin sidebar open'}
+            title={pinned ? 'Collapse sidebar (hover mode)' : 'Pin sidebar open'}
+          >
+            {pinned ? <FiChevronLeft /> : <FiChevronRight />}
+          </button>
         )}
       </div>
 
       {/* Categorized Navigation */}
-      <nav className="sidebar-nav">
+      <nav className="sidebar-nav" aria-label="Main navigation">
         {navGroups.map((grp, idx) => (
-          <div key={grp.label}>
+          <div key={grp.label} className="nav-group">
             {!collapsed ? (
-              <div className="nav-section-label" style={{ marginTop: idx > 0 ? 10 : 0 }}>
+              <div className="nav-section-label">
                 {grp.label}
               </div>
             ) : (
               idx > 0 && <div className="nav-cat-divider" />
             )}
-            {grp.items.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={`nav-link${isActive(item.to) ? ' active' : ''}`}
-                title={collapsed ? item.label : ''}
-                end={item.to === '/'}
-              >
-                <span className="nav-icon">{item.icon}</span>
-                {!collapsed && <span className="nav-label">{item.label}</span>}
-              </NavLink>
-            ))}
+            <div className="nav-group-items">
+              {grp.items.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={`nav-link${isActive(item.to) ? ' active' : ''}`}
+                  title={collapsed ? item.label : undefined}
+                  end={item.to === '/'}
+                >
+                  <span className="nav-icon">{item.icon}</span>
+                  {!collapsed && <span className="nav-label">{item.label}</span>}
+                </NavLink>
+              ))}
+            </div>
           </div>
         ))}
       </nav>
 
       {/* Footer */}
       <div className="sidebar-footer">
-        {!collapsed && (
-          <div className="footer-version">
-            v3.0.0 — AI Security Platform
+        {collapsed ? (
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={onToggle}
+            aria-label="Pin sidebar open"
+            title="Pin sidebar open"
+          >
+            <FiChevronRight />
+          </button>
+        ) : (
+          <div className="footer-meta">
+            <span className="footer-version">v3.0.0</span>
           </div>
         )}
       </div>

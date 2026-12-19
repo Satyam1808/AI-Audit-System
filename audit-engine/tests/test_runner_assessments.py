@@ -2,10 +2,14 @@
 
 import asyncio
 import copy
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from engine import discovery, runner, tools_mgr
+from engine import connectors, discovery, report, runctx, runner, tools_mgr
+from engine.connectors import ChatResult
 from engine.runctx import Cancelled, RunContext
 
 
@@ -250,6 +254,162 @@ class DiscoveryRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(runner._has_assessment_gaps(missing, {}))
 
 
+class RegisteredScanTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise the scan lifecycle with a harmless fixture and no live services."""
+
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.store = MemoryStore()
+        for module in (runner, runner.checklist_scanner, runner.mcp, runner.findings, runner.skills_mgr, report, runctx):
+            self.stack.enter_context(patch.object(module, "store", self.store))
+        self.stub(runner.tools_mgr, "get_tool", return_value=None)
+        self.stub(runner.skills_mgr, "get_model_audit_config", return_value={
+            "run_docker_modelscan": False, "run_static_code_sast": False,
+        })
+        self.stub(runner.roles, "is_configured", side_effect=lambda role: role in ("auditor", "writer"))
+        self.stub(runner.roles, "describe", return_value="Test provider")
+        self.stub(runner.roles, "get_agent_config", return_value={})
+        self.ask = self.stub(runner.roles, "ask", side_effect=[
+            ('<think>private\nnotes</think>```json\n{"priority_risks":["coverage"],"notes":"review"}\n```', ""),
+            ("<think>private</think>Summary", ""), ("<think>private</think>Narrative", ""),
+        ])
+        self.meta = {"name": "GLM", "provider": "custom", "modelId": "fixture",
+                     "baseUrl": "https://provider.test", "organizationId": "org-1"}
+        self.pin = connectors.registered_provider_pin(self.meta, "glm", "org-1")
+        self.stub(connectors, "fetch_registered_model", return_value=self.meta)
+        self.send = self.stub(connectors.RegisteredModelConnector, "send",
+                              return_value=ChatResult(True, text="OK", latency_ms=494))
+        self.stub(runner, "_run_configured_external_plugins")
+        self.stub(runner.checklist_scanner, "_assess_transport")
+        self.stub(runner.mcp, "_transport_checks")
+        self.mcp = self.stub(runner.mcp, "MCPClient").return_value
+        self.mcp.server_info = {"name": "fixture"}
+        self.mcp.server_capabilities = {}
+        self.mcp.transcript = []
+        self.mcp.protocol_version = "fixture"
+        for method in ("connect", "list_tools", "list_prompts", "list_resources", "close"):
+            setattr(self.mcp, method, AsyncMock(return_value=[]))
+
+    def stub(self, obj, attr, **kwargs):
+        return self.stack.enter_context(patch.object(obj, attr, **kwargs))
+
+    def context(self, kind="model", artifact=None):
+        provider = {"kind": "provider", "provider_id": "glm"}
+        target = {"id": "target-1", "project_id": "project-1", "organization_id": "org-1",
+                  "name": "GLM", "type": kind, "audit_mode": "black-box", "connection": {}, "context": {}}
+        if artifact:
+            target.update(audit_mode="grey-box", connection={"kind": "model_path", "model_path": str(artifact)})
+        elif kind == "model":
+            target["inference"] = provider
+        elif kind == "mcp":
+            target["connection"] = {"kind": "mcp", "mcp": {"transport": "http", "url": "https://mcp.test"}}
+        else:
+            target["connection"] = provider
+            if kind == "hybrid":
+                target["context"] = {"hybrid_modules": ["chatbot", "rag"]}
+        runner.validate_inputs(target)
+        rc = make_context(self.store, target=target)
+        rc.run.update(audit_mode=target["audit_mode"], discovery_snapshot=discovery.discover(target))
+        if kind != "mcp" and not artifact:
+            rc.run["provider_snapshots"] = {"glm": self.pin}
+            rc.run["test_definitions"] = [{"id": "fixture", "title": "Fixture", "category": "LLM09",
+                                           "turns": ["Please reply OK"], "detect": []}]
+        self.store.update("runs", rc.run_id, rc.run)
+        return rc
+
+    async def execute(self, rc):
+        await runner._execute(rc)
+        return self.store.get("runs", rc.run_id)
+
+    async def test_registered_model_reply_through_final_report(self):
+        final = await self.execute(self.context())
+        self.assertEqual(final["status"], "completed", final["logs"][-6:])
+        self.assertEqual(final["inventory"]["preflight"]["latency_ms"], 494)
+        self.assertEqual(final["inventory"]["orchestrator_plan"]["priority_risks"], ["coverage"])
+        self.assertEqual(final["summary"]["attempts"], 1)
+        self.assertEqual(final["summary"]["attempt_errors"], 0)
+        self.assertTrue(final["summary"]["assessment_gaps"])
+        self.assertEqual(final["inventory"]["checklist_summary"]["totals"]["applicable"], 58)
+        self.assertEqual(final["summary"].get("ai_summary"), "Summary", final["logs"][-6:])
+        self.assertEqual(final["summary"]["report_narrative"], "Narrative")
+        self.assertNotIn("private", str(final))
+        self.assertEqual(self.send.await_count, 2)
+
+    async def test_other_asset_lifecycles(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        artifact = root / "fixture.safetensors"
+        artifact.write_bytes((8).to_bytes(8, "little") + b"{}      ")
+        for kind in ("chatbot", "agent", "rag", "hybrid", "mcp", "model"):
+            with self.subTest(kind=kind):
+                self.store.docs.clear()
+                self.ask.side_effect = [('{"priority_risks":{"bad":1},"model":"spoof"}', ""),
+                                        ("Summary", ""), ("Narrative", "")]
+                final = await self.execute(self.context(kind, artifact if kind == "model" else None))
+                self.assertEqual(final["status"], "completed", final["logs"][-6:])
+                inventory = final["inventory"]
+                self.assertEqual(inventory["orchestrator_plan"]["model"], "Test provider")
+                self.assertEqual(inventory["orchestrator_plan"]["priority_risks"], [])
+                self.assertGreater(inventory["checklist_summary"]["totals"]["applicable"], 0)
+                self.assertEqual(final["summary"].get("ai_summary"), "Summary", final["logs"][-6:])
+                if kind == "mcp":
+                    self.mcp.close.assert_awaited_once()
+                    self.mcp.call_tool.assert_not_called()
+                elif kind == "model":
+                    self.assertEqual(inventory["model_files"][0]["file"], artifact.name)
+                else:
+                    self.assertEqual(final["summary"]["attempts"], 1)
+
+    async def test_report_keeps_run_active_and_respects_cancellation(self):
+        rc = self.context()
+        observed = []
+
+        async def reply(role, *args, **kwargs):
+            if role == "auditor":
+                return "<think>unfinished", ""
+            run = self.store.get("runs", rc.run_id)
+            observed.append((run["status"], run["stage"], run.get("completed_at")))
+            rc.cancel_event.set()
+            return "Discard this draft", ""
+
+        self.ask.side_effect = reply
+        final = await self.execute(rc)
+        self.assertEqual(observed, [("running", "report_writing", None)])
+        self.assertEqual(final["status"], "cancelled")
+        self.assertTrue(final["summary"]["assessment_gaps"])
+        self.assertNotIn("ai_summary", final["summary"])
+        self.assertNotIn("unfinished", str(final))
+        self.assertEqual(final["summary"]["attempts"], 1)
+
+    async def test_auditor_timeout_is_advisory(self):
+        self.ask.side_effect = [TimeoutError(), ("Summary", ""), ("Narrative", "")]
+        final = await self.execute(self.context())
+        self.assertEqual(final["status"], "completed")
+        self.assertEqual(final["summary"]["attempts"], 1)
+        self.assertTrue(any("TimeoutError" in line for line in final["logs"]))
+
+    async def test_only_advisory_input_can_use_pinned_target_fallback(self):
+        with patch.object(runner.roles, "is_configured", return_value=False):
+            final = await self.execute(self.context())
+        self.assertEqual(final["status"], "completed", final["logs"][-6:])
+        self.assertEqual(final["inventory"]["orchestrator_plan"]["notes"], "OK")
+        self.assertEqual(self.send.await_count, 3)
+        self.assertNotIn("ai_summary", final["summary"])
+
+    async def test_failed_preflight_and_changed_provider_still_stop(self):
+        self.send.return_value = ChatResult(False, error="Unauthorized", status=401)
+        final = await self.execute(self.context())
+        self.assertEqual(final["status"], "failed")
+        self.assertTrue(final["summary"]["assessment_gaps"])
+        self.assertIn("Unauthorized", final["error"])
+        self.ask.assert_not_awaited()
+        self.meta["modelId"] = "changed"
+        rc = self.context()
+        with self.assertRaises(PermissionError):
+            await runner._chat_connector_for(rc.target, rc.run["provider_snapshots"])
+        self.send.assert_awaited_once()
+
+
 class FinalizationTests(unittest.IsolatedAsyncioTestCase):
     async def _execute_with(self, rc, store, *, flush_error=None, add_gap=False):
         async def conversation_scan(context, _conn, _type):
@@ -259,6 +419,7 @@ class FinalizationTests(unittest.IsolatedAsyncioTestCase):
 
         rc.wait_for_flushes = AsyncMock(side_effect=RuntimeError("simulated storage offline") if flush_error else None)
         with patch.object(runner, "store", store), \
+                patch.object(runner.checklist_scanner, "store", store), \
                 patch.object(runner.roles, "describe", side_effect=lambda role: role), \
                 patch.object(runner.tools_mgr, "get_tool", return_value={"enabled": False}), \
                 patch.object(runner.skills_mgr, "get_model_audit_config", return_value={"_disabled": True}), \
@@ -287,7 +448,7 @@ class FinalizationTests(unittest.IsolatedAsyncioTestCase):
         final = await self._execute_with(rc, store, add_gap=True)
         self.assertEqual(final["status"], "completed")
         self.assertEqual(final["stage"], "completed")
-        self.assertFalse(final["summary"]["assessment_gaps"])
+        self.assertTrue(final["summary"]["assessment_gaps"])
 
     async def test_initial_storage_failure_is_contained_and_terminal_when_writes_recover(self):
         class FailFirstRunUpdate(MemoryStore):

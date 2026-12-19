@@ -223,7 +223,7 @@ class ChecklistScannerAndReportTests(unittest.TestCase):
             rc = FakeRunContext(target)
             fake_resp = MagicMock(
                 status_code=200,
-                headers={"access-control-allow-origin": "https://evil-audit.invalid"},
+                headers={"access-control-allow-origin": "https://evil-audit.invalid", "access-control-allow-credentials": "true"},
                 text='{"error":"ok"}',
             )
             fake_client = AsyncMock()
@@ -240,8 +240,8 @@ class ChecklistScannerAndReportTests(unittest.TestCase):
         statuses = {c["check_id"]: c["status"] for c in rc.check_results}
         self.assertEqual(statuses["INF-07"], "fail")  # plain HTTP non-local
         self.assertEqual(statuses["API-05"], "fail")  # CORS reflects untrusted origin
-        self.assertEqual(statuses["API-10"], "fail")  # missing security headers
-        self.assertEqual(statuses["GOV-01"], "pass")  # asset_id configured
+        self.assertEqual(statuses["API-10"], "not_tested")  # OPTIONS is insufficient
+        self.assertEqual(statuses["GOV-01"], "not_tested")  # declared only
         self.assertEqual(statuses["IAM-02"], "not_tested")  # secondary auth not configured
         self.assertIn("checklist_summary", rc.inventory)
         self.assertGreater(rc.inventory["checklist_summary"]["totals"]["applicable"], 0)
@@ -317,14 +317,14 @@ class ChecklistScannerAndReportTests(unittest.TestCase):
             html_out = report.render_html(data)
             md_out = report.render_markdown(data)
 
-        self.assertIn("Appendix A. Assessment Summary", html_out)
-        self.assertIn("Appendix B. Sign-off", html_out)
-        self.assertIn("Jane Doe", html_out)
+        self.assertNotIn("Appendix A. Assessment Summary", html_out)
+        self.assertNotIn("Appendix B. Sign-off", html_out)
+        self.assertNotIn("border-left:4px", html_out)
         self.assertIn("API-10", html_out)
         self.assertIn("Expected Result:", html_out)
         self.assertIn("Actual Result:", html_out)
-        self.assertIn("Appendix A. Assessment Summary", md_out)
-        self.assertIn("Appendix B. Sign-off", md_out)
+        self.assertNotIn("Appendix A. Assessment Summary", md_out)
+        self.assertNotIn("Appendix B. Sign-off", md_out)
         self.assertNotIn("human review", html_out.lower())
         self.assertNotIn("uncertain", html_out.lower())
         self.assertNotIn("7. remediation plan", html_out.lower())
