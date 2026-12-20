@@ -89,15 +89,18 @@ export default function App() {
         position="top-right"
         toastOptions={{
           style: {
-            background: '#0b0b0e',
-            color: '#ffffff',
-            border: '1px solid #202028',
+            background: 'rgba(10, 18, 38, 0.88)',
+            backdropFilter: 'blur(18px)',
+            WebkitBackdropFilter: 'blur(18px)',
+            color: '#f4f7ff',
+            border: '1px solid rgba(118, 165, 255, 0.24)',
+            borderRadius: '14px',
             fontFamily: "'Poppins', sans-serif",
-            fontSize: '0.875rem',
-            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.75)',
+            fontSize: '0.86rem',
+            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 16px 40px rgba(1, 5, 18, 0.72)',
           },
-          success: { iconTheme: { primary: '#ff5018', secondary: '#0b0b0e' } },
-          error: { iconTheme: { primary: '#ef4444', secondary: '#0b0b0e' } },
+          success: { iconTheme: { primary: '#52d6a8', secondary: '#0a1226' } },
+          error: { iconTheme: { primary: '#f87171', secondary: '#0a1226' } },
           duration: 4000,
         }}
       />

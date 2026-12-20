@@ -86,8 +86,11 @@ export default function Login() {
           {/* Top Bar: Brand Logo & Sign Up Link */}
           <div className="login-card-topbar">
             <div className="login-brand">
-              <div className="login-brand-circle" />
-              <span className="login-brand-name">AI System Audit</span>
+              <img
+                src={`${process.env.PUBLIC_URL || ''}/certin-logo-white.png`}
+                alt="CERT-In"
+                style={{ height: 32, width: 'auto', objectFit: 'contain' }}
+              />
             </div>
             <button
               type="button"

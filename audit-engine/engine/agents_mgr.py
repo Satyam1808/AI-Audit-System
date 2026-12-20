@@ -1264,7 +1264,7 @@ def _checked_suite_dispatch_run(plan: Dict[str, Any], run: Dict[str, Any]) -> Di
     if callable(checker):
         return checker(run, plan["id"])
     status = run.get("status")
-    if status in ("completed", "completed_with_gaps", "failed", "cancelled", "interrupted"):
+    if status in ("completed", "incomplete", "completed_with_gaps", "failed", "cancelled", "interrupted"):
         return run
     if status in ("queued", "running", "paused"):
         entry = (getattr(runner_module, "_active", {}) or {}).get(run.get("id"))

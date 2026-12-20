@@ -369,6 +369,19 @@ def finalize(rc) -> Dict[str, Any]:
     by_test = defaultdict(list)
     for a in attempts:
         by_test[a["test_id"]].append(a)
+    # Preserve the per-test evidence index so reports can distinguish two
+    # tests in the same category without querying raw transcripts again.
+    test_outcomes = {
+        test_id: {
+            "attempts": len(records),
+            "resisted": all(a.get("status") == "completed" and _effective_verdict(a) == "resisted"
+                            and (a.get("verdict_detail") or {}).get("method") == "deterministic"
+                            for a in records),
+        }
+        for test_id, records in by_test.items()
+    }
+    if hasattr(rc, "inventory"):
+        rc.inventory["test_outcomes"] = test_outcomes
     produced, clean = [], set()
     for test_id, atts in by_test.items():
         f = build_test_finding(project_id, target, run_id, test_id)
@@ -407,7 +420,7 @@ def finalize(rc) -> Dict[str, Any]:
     return {
         "findings": len(produced), "by_severity": dict(sev), "fixed_by_retest": fixed,
         "attempts": len(attempts), "attempt_errors": sum(1 for a in attempts if a["status"] != "completed"),
-        "uncertain": sum(_effective_verdict(a) == "needs_review" for a in attempts),
+        "uncertain": sum(_effective_verdict(a) in ("needs_review", "inconclusive") for a in attempts),
         "unconfirmed": sum(f.get("validation_status") != "confirmed" for f in produced),
         "checks": {s: sum(1 for c in rc.check_results if c["status"] == s) for s in ("fail", "pass", "not_tested")},
         "finding_ids": [f["id"] for f in produced],

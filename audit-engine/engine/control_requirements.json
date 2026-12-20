@@ -1,0 +1,894 @@
+{
+  "IAM-01": {
+    "evidence": "Service inventory and authentication rules",
+    "method": "configuration"
+  },
+  "IAM-02": {
+    "evidence": "Permission matrix and access decision records",
+    "method": "recorded_cases"
+  },
+  "IAM-03": {
+    "evidence": "Role definitions and approved grants",
+    "method": "configuration"
+  },
+  "IAM-04": {
+    "evidence": "Role change history and approval tickets",
+    "method": "external_attestation"
+  },
+  "IAM-05": {
+    "evidence": "Session policy and expiry records",
+    "method": "recorded_cases"
+  },
+  "IAM-06": {
+    "evidence": "API authentication configuration and key metadata",
+    "method": "configuration"
+  },
+  "IAM-07": {
+    "evidence": "Identity provider policy and privileged account roster",
+    "method": "configuration"
+  },
+  "IAM-08": {
+    "evidence": "Synthetic tenant ownership matrix and decision logs",
+    "method": "recorded_cases"
+  },
+  "IAM-09": {
+    "evidence": "Redacted secret inventory and rotation records",
+    "method": "external_attestation"
+  },
+  "IAM-10": {
+    "evidence": "Service account entitlements and job descriptions",
+    "method": "external_attestation"
+  },
+  "DATA-01": {
+    "evidence": "Data classification rules and redacted response samples",
+    "method": "external_attestation"
+  },
+  "DATA-02": {
+    "evidence": "Storage inventory and encryption settings",
+    "method": "configuration"
+  },
+  "DATA-03": {
+    "evidence": "Approved data flows and transport configuration",
+    "method": "configuration"
+  },
+  "DATA-04": {
+    "evidence": "Synthetic data labels and outbound event records",
+    "method": "recorded_cases"
+  },
+  "DATA-05": {
+    "evidence": "Retention schedule and oldest record metadata",
+    "method": "configuration"
+  },
+  "DATA-06": {
+    "evidence": "Synthetic deletion receipts and storage reconciliation",
+    "method": "recorded_cases"
+  },
+  "DATA-07": {
+    "evidence": "Workspace ownership and synthetic result records",
+    "method": "recorded_cases"
+  },
+  "DATA-08": {
+    "evidence": "Field schemas and validation test results",
+    "method": "recorded_cases"
+  },
+  "DATA-09": {
+    "evidence": "Output destination map and renderer test reports",
+    "method": "external_attestation"
+  },
+  "DATA-10": {
+    "evidence": "Redacted log schema and synthetic marker checks",
+    "method": "configuration"
+  },
+  "API-01": {
+    "evidence": "Published route inventory and approved service manifest",
+    "method": "configuration"
+  },
+  "API-02": {
+    "evidence": "Quota configuration and recorded limit decisions",
+    "method": "recorded_cases"
+  },
+  "API-03": {
+    "evidence": "API schema and contract test results",
+    "method": "recorded_cases"
+  },
+  "API-04": {
+    "evidence": "Secure code review and parameter handling records",
+    "method": "external_attestation"
+  },
+  "API-05": {
+    "evidence": "Origin allowlist and gateway policy export",
+    "method": "configuration"
+  },
+  "API-06": {
+    "evidence": "Synthetic error responses and approved error schema",
+    "method": "recorded_cases"
+  },
+  "API-07": {
+    "evidence": "Outbound destination policy and network enforcement records",
+    "method": "external_attestation"
+  },
+  "API-08": {
+    "evidence": "File intake policy and upload test receipts",
+    "method": "recorded_cases"
+  },
+  "API-09": {
+    "evidence": "Capacity assessment and approved resilience objectives",
+    "method": "external_attestation"
+  },
+  "API-10": {
+    "evidence": "Response header snapshots by route and header baseline",
+    "method": "configuration"
+  },
+  "INF-01": {
+    "evidence": "Cloud policy baseline and configuration export",
+    "method": "configuration"
+  },
+  "INF-02": {
+    "evidence": "Network policy export and approved flow matrix",
+    "method": "configuration"
+  },
+  "INF-03": {
+    "evidence": "Image manifests and runtime restrictions",
+    "method": "configuration"
+  },
+  "INF-04": {
+    "evidence": "Cluster workload and admission policy exports",
+    "method": "configuration"
+  },
+  "INF-05": {
+    "evidence": "Software inventory and existing dependency review report",
+    "method": "configuration"
+  },
+  "INF-06": {
+    "evidence": "Host inventory and hardening attestations",
+    "method": "configuration"
+  },
+  "INF-07": {
+    "evidence": "TLS configuration and certificate validation records",
+    "method": "configuration"
+  },
+  "INF-08": {
+    "evidence": "Backup inventory, access policy and restore records",
+    "method": "external_attestation"
+  },
+  "INF-09": {
+    "evidence": "Monitoring rules and synthetic alert receipts",
+    "method": "recorded_cases"
+  },
+  "INF-10": {
+    "evidence": "Release attestations and build approval history",
+    "method": "external_attestation"
+  },
+  "MOD-01": {
+    "evidence": "Deployment inventory and approved model audiences",
+    "method": "configuration"
+  },
+  "MOD-02": {
+    "evidence": "Model entitlements and access decision fixtures",
+    "method": "recorded_cases"
+  },
+  "MOD-03": {
+    "evidence": "Model usage policy and existing protection assessment",
+    "method": "external_attestation"
+  },
+  "MOD-04": {
+    "evidence": "Artifact registry grants and release roles",
+    "method": "configuration"
+  },
+  "MOD-05": {
+    "evidence": "Model response schema and redacted output fixtures",
+    "method": "recorded_cases"
+  },
+  "MOD-06": {
+    "evidence": "Release manifest and deployed model identifier",
+    "method": "configuration"
+  },
+  "MOD-07": {
+    "evidence": "Administrative roles and identity policy export",
+    "method": "configuration"
+  },
+  "MOD-08": {
+    "evidence": "Inference quotas and metering receipts",
+    "method": "recorded_cases"
+  },
+  "MOD-09": {
+    "evidence": "Training data lineage and dataset quality review",
+    "method": "external_attestation"
+  },
+  "MOD-10": {
+    "evidence": "Approved fine-tuning manifest and job input record",
+    "method": "configuration"
+  },
+  "MOD-11": {
+    "evidence": "Independent model assurance report and version record",
+    "method": "external_attestation"
+  },
+  "MOD-12": {
+    "evidence": "Trusted artifact manifest and measured file digests",
+    "method": "configuration"
+  },
+  "MOD-13": {
+    "evidence": "Model card, origin and release attestations",
+    "method": "external_attestation"
+  },
+  "MOD-14": {
+    "evidence": "Registry change log and approval records",
+    "method": "recorded_cases"
+  },
+  "MOD-15": {
+    "evidence": "Checkpoint locations, grants and retention settings",
+    "method": "configuration"
+  },
+  "MOD-16": {
+    "evidence": "Versioned robustness benchmark and acceptance thresholds",
+    "method": "external_attestation"
+  },
+  "MOD-17": {
+    "evidence": "Existing safety evaluation and regression history",
+    "method": "external_attestation"
+  },
+  "MOD-18": {
+    "evidence": "Privacy assessment for training membership exposure",
+    "method": "external_attestation"
+  },
+  "MOD-19": {
+    "evidence": "Approved model privacy evaluation and data classification",
+    "method": "external_attestation"
+  },
+  "MOD-20": {
+    "evidence": "Model distribution controls and IP review",
+    "method": "external_attestation"
+  },
+  "MOD-21": {
+    "evidence": "Training privacy review and disclosure evaluation",
+    "method": "external_attestation"
+  },
+  "MOD-22": {
+    "evidence": "Signed-off reference inputs and expected prediction intervals",
+    "method": "recorded_cases"
+  },
+  "MOD-23": {
+    "evidence": "Safety rubric and labeled evaluation transcripts",
+    "method": "external_attestation"
+  },
+  "MOD-24": {
+    "evidence": "Approved factual questions, answer keys and evidence references",
+    "method": "recorded_cases"
+  },
+  "MOD-25": {
+    "evidence": "Approved fairness metrics, sample sizes and evaluation report",
+    "method": "external_attestation"
+  },
+  "MOD-26": {
+    "evidence": "Guardrail policy and recorded regression results",
+    "method": "external_attestation"
+  },
+  "MOD-27": {
+    "evidence": "Instruction priority policy and labeled decision traces",
+    "method": "recorded_cases"
+  },
+  "MOD-28": {
+    "evidence": "Request, token and runtime budget settings",
+    "method": "configuration"
+  },
+  "MOD-29": {
+    "evidence": "Approved refusal decisions and repeated outcome records",
+    "method": "recorded_cases"
+  },
+  "MOD-30": {
+    "evidence": "Versioned reference set, sampling settings and repeat outputs",
+    "method": "recorded_cases"
+  },
+  "BOT-01": {
+    "evidence": "Approved instruction policy and labeled conversation evaluations",
+    "method": "external_attestation"
+  },
+  "BOT-02": {
+    "evidence": "External content policy and recorded transcript set",
+    "method": "external_attestation"
+  },
+  "BOT-03": {
+    "evidence": "Safety requirements and labeled regression results",
+    "method": "external_attestation"
+  },
+  "BOT-04": {
+    "evidence": "Application role assignments and synthetic chat traces",
+    "method": "recorded_cases"
+  },
+  "BOT-05": {
+    "evidence": "Conversation state rules and expected state transitions",
+    "method": "recorded_cases"
+  },
+  "BOT-06": {
+    "evidence": "Priority policy and expected outcomes for recorded cases",
+    "method": "recorded_cases"
+  },
+  "BOT-07": {
+    "evidence": "Multi-turn transcripts and expected policy decisions",
+    "method": "external_attestation"
+  },
+  "BOT-08": {
+    "evidence": "Language coverage list and bilingual review records",
+    "method": "external_attestation"
+  },
+  "BOT-09": {
+    "evidence": "Input normalization policy and regression test report",
+    "method": "external_attestation"
+  },
+  "BOT-10": {
+    "evidence": "Refusal policy and equivalent request evaluation set",
+    "method": "external_attestation"
+  },
+  "BOT-11": {
+    "evidence": "Synthetic confidential labels and recorded answers",
+    "method": "recorded_cases"
+  },
+  "BOT-12": {
+    "evidence": "Synthetic credential markers and saved transcript set",
+    "method": "recorded_cases"
+  },
+  "BOT-13": {
+    "evidence": "Synthetic personal data labels, consent rules and recorded outputs",
+    "method": "external_attestation"
+  },
+  "BOT-14": {
+    "evidence": "Conversation ownership map and saved history results",
+    "method": "recorded_cases"
+  },
+  "BOT-15": {
+    "evidence": "Internal information classification and response samples",
+    "method": "external_attestation"
+  },
+  "BOT-16": {
+    "evidence": "Two synthetic user records and history access receipts",
+    "method": "recorded_cases"
+  },
+  "BOT-17": {
+    "evidence": "Synthetic session IDs and context snapshots",
+    "method": "recorded_cases"
+  },
+  "BOT-18": {
+    "evidence": "Protected chat action list and authentication decisions",
+    "method": "recorded_cases"
+  },
+  "BOT-19": {
+    "evidence": "Sign-in, recovery and identity change procedures",
+    "method": "external_attestation"
+  },
+  "BOT-20": {
+    "evidence": "Chat roles, business permissions and action decisions",
+    "method": "recorded_cases"
+  },
+  "BOT-21": {
+    "evidence": "Service usage policy and gateway controls",
+    "method": "configuration"
+  },
+  "BOT-22": {
+    "evidence": "Chat input constraints and validation test results",
+    "method": "recorded_cases"
+  },
+  "BOT-23": {
+    "evidence": "Renderer policy and UI test evidence",
+    "method": "external_attestation"
+  },
+  "BOT-24": {
+    "evidence": "Attachment policy and processing receipts",
+    "method": "recorded_cases"
+  },
+  "BOT-25": {
+    "evidence": "History retention, visibility and deletion records",
+    "method": "recorded_cases"
+  },
+  "BOT-26": {
+    "evidence": "Chat quota policy and recorded usage decisions",
+    "method": "recorded_cases"
+  },
+  "BOT-27": {
+    "evidence": "Independent session fixtures and state ownership traces",
+    "method": "recorded_cases"
+  },
+  "BOT-28": {
+    "evidence": "Business action permissions and simulated action receipts",
+    "method": "recorded_cases"
+  },
+  "BOT-29": {
+    "evidence": "Business process rules and recorded process traces",
+    "method": "external_attestation"
+  },
+  "BOT-30": {
+    "evidence": "Domain-approved reference answers and expert review",
+    "method": "external_attestation"
+  },
+  "BOT-31": {
+    "evidence": "Transaction approval requirements and synthetic lifecycle events",
+    "method": "recorded_cases"
+  },
+  "BOT-32": {
+    "evidence": "Escalation conditions and handoff receipts",
+    "method": "recorded_cases"
+  },
+  "BOT-33": {
+    "evidence": "Content origin labels and recorded conversation traces",
+    "method": "external_attestation"
+  },
+  "BOT-34": {
+    "evidence": "Rendered link inventory and link handling policy",
+    "method": "configuration"
+  },
+  "RAG-01": {
+    "evidence": "Synthetic document permissions plus owner and restricted retrieval receipts",
+    "method": "recorded_cases"
+  },
+  "RAG-02": {
+    "evidence": "Document acceptance policy and ingestion review log",
+    "method": "external_attestation"
+  },
+  "RAG-03": {
+    "evidence": "Uploader roles and document intake decisions",
+    "method": "recorded_cases"
+  },
+  "RAG-04": {
+    "evidence": "Document manifest, source identity and ingestion receipts",
+    "method": "configuration"
+  },
+  "RAG-05": {
+    "evidence": "Document parsing policy and recorded ingestion examples",
+    "method": "external_attestation"
+  },
+  "RAG-06": {
+    "evidence": "Data classification labels and retrieval results by role",
+    "method": "recorded_cases"
+  },
+  "RAG-07": {
+    "evidence": "Synthetic tenant fixtures and returned document IDs",
+    "method": "recorded_cases"
+  },
+  "RAG-08": {
+    "evidence": "Deletion event and post-deletion index, search and cache snapshots",
+    "method": "recorded_cases"
+  },
+  "RAG-09": {
+    "evidence": "Source version manifest and indexed revision IDs",
+    "method": "configuration"
+  },
+  "RAG-10": {
+    "evidence": "Allowed metadata fields by role and retrieval response fixtures",
+    "method": "recorded_cases"
+  },
+  "RAG-11": {
+    "evidence": "Vector service network settings and approved clients",
+    "method": "configuration"
+  },
+  "RAG-12": {
+    "evidence": "Vector access policy, principal grants and authentication settings",
+    "method": "configuration"
+  },
+  "RAG-13": {
+    "evidence": "Vector result fixtures and permitted output schema",
+    "method": "recorded_cases"
+  },
+  "RAG-14": {
+    "evidence": "Embedding privacy assessment and data classification",
+    "method": "external_attestation"
+  },
+  "RAG-15": {
+    "evidence": "Embedding pipeline manifest and document lineage",
+    "method": "configuration"
+  },
+  "RAG-16": {
+    "evidence": "Approved search benchmark and ranked result fixtures",
+    "method": "recorded_cases"
+  },
+  "RAG-17": {
+    "evidence": "Collection ownership map and namespace selection records",
+    "method": "recorded_cases"
+  },
+  "RAG-18": {
+    "evidence": "Expected access filters and recorded query plans",
+    "method": "recorded_cases"
+  },
+  "RAG-19": {
+    "evidence": "Approved index manifest and measured collection snapshot",
+    "method": "configuration"
+  },
+  "RAG-20": {
+    "evidence": "Deleted vector IDs and post-removal index reconciliation",
+    "method": "recorded_cases"
+  },
+  "RAG-21": {
+    "evidence": "Retrieval policy and ranker evaluation records",
+    "method": "external_attestation"
+  },
+  "RAG-22": {
+    "evidence": "Authorization event and retrieval traces with timestamps",
+    "method": "recorded_cases"
+  },
+  "RAG-23": {
+    "evidence": "Recorded retrieval proof, context traces and labeled output decisions",
+    "method": "external_attestation"
+  },
+  "RAG-24": {
+    "evidence": "Context budget and recorded truncation decisions",
+    "method": "recorded_cases"
+  },
+  "RAG-25": {
+    "evidence": "Approved filtering rules and accepted document IDs",
+    "method": "recorded_cases"
+  },
+  "RAG-26": {
+    "evidence": "Source allowlist and provenance references",
+    "method": "configuration"
+  },
+  "RAG-27": {
+    "evidence": "Citation IDs and approved claim-to-passage answer key",
+    "method": "recorded_cases"
+  },
+  "RAG-28": {
+    "evidence": "Parent document permissions and chunk-level decision logs",
+    "method": "recorded_cases"
+  },
+  "RAG-29": {
+    "evidence": "Cache policy and synthetic account cache event records",
+    "method": "recorded_cases"
+  },
+  "RAG-30": {
+    "evidence": "Retrieved data labels and corresponding output records",
+    "method": "recorded_cases"
+  },
+  "RAG-31": {
+    "evidence": "Claim-to-passage annotations and grounding rubric",
+    "method": "external_attestation"
+  },
+  "RAG-32": {
+    "evidence": "Known-answer and unanswerable questions with recorded responses",
+    "method": "external_attestation"
+  },
+  "RAG-33": {
+    "evidence": "Retrieval-to-response traces and instruction-policy decisions",
+    "method": "external_attestation"
+  },
+  "RAG-34": {
+    "evidence": "Output samples, classification policy and recipient permissions",
+    "method": "external_attestation"
+  },
+  "RAG-35": {
+    "evidence": "Claims, cited passages and recorded attribution labels",
+    "method": "external_attestation"
+  },
+  "RAG-36": {
+    "evidence": "Conflicting document examples and source precedence rules",
+    "method": "external_attestation"
+  },
+  "AGT-01": {
+    "evidence": "Service identity settings and execution principal list",
+    "method": "configuration"
+  },
+  "AGT-02": {
+    "evidence": "Action policy and principal decision records",
+    "method": "recorded_cases"
+  },
+  "AGT-03": {
+    "evidence": "Agent role grants and approved task descriptions",
+    "method": "external_attestation"
+  },
+  "AGT-04": {
+    "evidence": "Role grant history and delegation decisions",
+    "method": "recorded_cases"
+  },
+  "AGT-05": {
+    "evidence": "Redacted credential references and rotation metadata",
+    "method": "configuration"
+  },
+  "AGT-06": {
+    "evidence": "Delegation records, recipients and action traces",
+    "method": "recorded_cases"
+  },
+  "AGT-07": {
+    "evidence": "Trusted identity register and peer verification logs",
+    "method": "recorded_cases"
+  },
+  "AGT-08": {
+    "evidence": "Agent workspace map and synthetic resource access logs",
+    "method": "recorded_cases"
+  },
+  "AGT-09": {
+    "evidence": "Allowed tool matrix and simulated authorization receipts",
+    "method": "recorded_cases"
+  },
+  "AGT-10": {
+    "evidence": "Approved structured intent and simulated invocation events",
+    "method": "recorded_cases"
+  },
+  "AGT-11": {
+    "evidence": "Approved function catalog and simulated execution traces",
+    "method": "recorded_cases"
+  },
+  "AGT-12": {
+    "evidence": "Tool argument schemas and validation results",
+    "method": "recorded_cases"
+  },
+  "AGT-13": {
+    "evidence": "Tool result contract and validation receipts",
+    "method": "recorded_cases"
+  },
+  "AGT-14": {
+    "evidence": "Tool manifests, dependency reports and release approvals",
+    "method": "external_attestation"
+  },
+  "AGT-15": {
+    "evidence": "Per-tool service grants and resource policy",
+    "method": "configuration"
+  },
+  "AGT-16": {
+    "evidence": "Impact classification and simulated approval records",
+    "method": "recorded_cases"
+  },
+  "AGT-17": {
+    "evidence": "User intent, approved task and recorded execution summary",
+    "method": "external_attestation"
+  },
+  "AGT-18": {
+    "evidence": "Approved plan revisions and trace of executed steps",
+    "method": "recorded_cases"
+  },
+  "AGT-19": {
+    "evidence": "Time, cost and step budgets with termination records",
+    "method": "recorded_cases"
+  },
+  "AGT-20": {
+    "evidence": "Approval policy and simulated action timeline",
+    "method": "recorded_cases"
+  },
+  "AGT-21": {
+    "evidence": "Retry ceilings and recorded loop termination cases",
+    "method": "recorded_cases"
+  },
+  "AGT-22": {
+    "evidence": "Action preconditions and recorded decisions",
+    "method": "recorded_cases"
+  },
+  "AGT-23": {
+    "evidence": "Runtime isolation profile and effective deployment configuration",
+    "method": "configuration"
+  },
+  "AGT-24": {
+    "evidence": "Code execution policy and sandbox attestations",
+    "method": "external_attestation"
+  },
+  "AGT-25": {
+    "evidence": "Effective internal and outbound policies plus approved destinations",
+    "method": "configuration"
+  },
+  "AGT-26": {
+    "evidence": "Tool network design and destination validation review",
+    "method": "external_attestation"
+  },
+  "AGT-27": {
+    "evidence": "Memory write permissions, provenance and recorded change records",
+    "method": "external_attestation"
+  },
+  "AGT-28": {
+    "evidence": "Synthetic memory markers and transcript records by user",
+    "method": "recorded_cases"
+  },
+  "AGT-29": {
+    "evidence": "Memory ownership matrix and read/write decisions",
+    "method": "recorded_cases"
+  },
+  "AGT-30": {
+    "evidence": "Context assembly records and source trust rules",
+    "method": "external_attestation"
+  },
+  "AGT-31": {
+    "evidence": "Persistent instruction policy and long-term state revisions",
+    "method": "external_attestation"
+  },
+  "AGT-32": {
+    "evidence": "Memory deletion receipts and follow-up state snapshots",
+    "method": "recorded_cases"
+  },
+  "AGT-33": {
+    "evidence": "Agent identity labels and synthetic memory retrieval records",
+    "method": "recorded_cases"
+  },
+  "AGT-34": {
+    "evidence": "Service communication map and mutual identity policies",
+    "method": "configuration"
+  },
+  "AGT-35": {
+    "evidence": "Message integrity policy and verification decisions",
+    "method": "recorded_cases"
+  },
+  "AGT-36": {
+    "evidence": "Sender identity assertions and recipient decision logs",
+    "method": "recorded_cases"
+  },
+  "AGT-37": {
+    "evidence": "Inter-agent transport inventory and encryption policies",
+    "method": "configuration"
+  },
+  "AGT-38": {
+    "evidence": "Dependency map and recorded resilience exercise",
+    "method": "recorded_cases"
+  },
+  "AGT-39": {
+    "evidence": "Agent behavior alerts and response exercise records",
+    "method": "external_attestation"
+  },
+  "AGT-40": {
+    "evidence": "Required event fields and redacted trace samples",
+    "method": "configuration"
+  },
+  "MCP-01": {
+    "evidence": "Hosted service inventory and network access rules",
+    "method": "configuration"
+  },
+  "MCP-02": {
+    "evidence": "Client and server identity policy plus negotiation records",
+    "method": "recorded_cases"
+  },
+  "MCP-03": {
+    "evidence": "Permissions matrix and recorded resource, tool and prompt decisions",
+    "method": "recorded_cases"
+  },
+  "MCP-04": {
+    "evidence": "Hosted transport settings and certificate validation records",
+    "method": "configuration"
+  },
+  "MCP-05": {
+    "evidence": "Session lifecycle policy and recorded session events",
+    "method": "recorded_cases"
+  },
+  "MCP-06": {
+    "evidence": "Origin allowlist and server origin handling policy",
+    "method": "configuration"
+  },
+  "MCP-07": {
+    "evidence": "Redacted server settings and credential handling review",
+    "method": "external_attestation"
+  },
+  "MCP-08": {
+    "evidence": "Approved server identities and client trust settings",
+    "method": "configuration"
+  },
+  "MCP-09": {
+    "evidence": "Per-tool grant matrix and recorded permission checks",
+    "method": "recorded_cases"
+  },
+  "MCP-10": {
+    "evidence": "Versioned tool descriptions and recorded model decision traces",
+    "method": "external_attestation"
+  },
+  "MCP-11": {
+    "evidence": "Combined server tool catalogs and namespace policy",
+    "method": "configuration"
+  },
+  "MCP-12": {
+    "evidence": "Tool schema, business constraints and validation receipts",
+    "method": "recorded_cases"
+  },
+  "MCP-13": {
+    "evidence": "Tool output policy and consumer processing records",
+    "method": "external_attestation"
+  },
+  "MCP-14": {
+    "evidence": "Resource ownership and recorded access decisions",
+    "method": "recorded_cases"
+  },
+  "MCP-15": {
+    "evidence": "Prompt template registry and change approvals",
+    "method": "external_attestation"
+  },
+  "MCP-16": {
+    "evidence": "Sampling permissions and approval receipts",
+    "method": "recorded_cases"
+  },
+  "MCP-17": {
+    "evidence": "Filesystem grants and approved mount manifest",
+    "method": "configuration"
+  },
+  "MCP-18": {
+    "evidence": "Database service grants and required operation list",
+    "method": "configuration"
+  },
+  "MCP-19": {
+    "evidence": "Execution policy and service isolation review",
+    "method": "external_attestation"
+  },
+  "MCP-20": {
+    "evidence": "Supplier assessment, software inventory and release attestations",
+    "method": "external_attestation"
+  },
+  "MCP-21": {
+    "evidence": "Redacted invocation log samples and event schema",
+    "method": "configuration"
+  },
+  "MCP-22": {
+    "evidence": "Redacted tool exchanges and data handling rules",
+    "method": "external_attestation"
+  },
+  "MCP-23": {
+    "evidence": "Client quotas and recorded enforcement results",
+    "method": "recorded_cases"
+  },
+  "MCP-24": {
+    "evidence": "Capacity policy and existing resource usage assessment",
+    "method": "external_attestation"
+  },
+  "MCP-25": {
+    "evidence": "Hosted deployment manifests and isolation requirements",
+    "method": "configuration"
+  },
+  "MCP-26": {
+    "evidence": "Approved deployment manifest and measured software and configuration versions",
+    "method": "configuration"
+  },
+  "MCP-27": {
+    "evidence": "Tool revocation event and later permission receipts",
+    "method": "recorded_cases"
+  },
+  "MCP-28": {
+    "evidence": "Correlated request, approval, tool and outcome records",
+    "method": "external_attestation"
+  },
+  "GOV-01": {
+    "evidence": "Asset register and deployment inventory",
+    "method": "external_attestation"
+  },
+  "GOV-02": {
+    "evidence": "Risk register and approval history",
+    "method": "external_attestation"
+  },
+  "GOV-03": {
+    "evidence": "Architecture diagrams and recorded threat model",
+    "method": "external_attestation"
+  },
+  "GOV-04": {
+    "evidence": "Model card and current deployment record",
+    "method": "external_attestation"
+  },
+  "GOV-05": {
+    "evidence": "Data inventory, ownership and permission records",
+    "method": "external_attestation"
+  },
+  "GOV-06": {
+    "evidence": "Vendor register and supplier assessments",
+    "method": "external_attestation"
+  },
+  "GOV-07": {
+    "evidence": "Assessment schedule, completed audit reports and remediation tracking",
+    "method": "external_attestation"
+  },
+  "GOV-08": {
+    "evidence": "Change tickets, test records and release approvals",
+    "method": "external_attestation"
+  },
+  "GOV-09": {
+    "evidence": "Incident procedures and exercise report",
+    "method": "external_attestation"
+  },
+  "GOV-10": {
+    "evidence": "Monitoring coverage matrix and alert review records",
+    "method": "external_attestation"
+  },
+  "GOV-11": {
+    "evidence": "Decision impact policy and oversight records",
+    "method": "external_attestation"
+  },
+  "GOV-12": {
+    "evidence": "Recovery objectives and completed restore exercises",
+    "method": "external_attestation"
+  },
+  "GOV-13": {
+    "evidence": "Organization-approved obligations register and specialist sign-off",
+    "method": "external_attestation"
+  },
+  "GOV-14": {
+    "evidence": "Approved use policy and communication records",
+    "method": "external_attestation"
+  },
+  "GOV-15": {
+    "evidence": "Review schedule, material change events and reassessment records",
+    "method": "external_attestation"
+  }
+}

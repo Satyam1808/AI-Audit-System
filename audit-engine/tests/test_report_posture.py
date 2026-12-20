@@ -258,7 +258,7 @@ class ReportPostureTests(unittest.TestCase):
         }
         self.add_run(tests=tests, coverage=coverage)
         data = report.collect("project-1", "run-1")
-        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
+        self.assertEqual(data["assessment"]["status"], "incomplete")
         self.assertEqual(data["assessment"]["untested_categories"], ["Y"])
         self.assertEqual(report.posture(data), "Incomplete coverage")
         self.assertEqual(self.only_framework(data)["controls"][0]["status"], "not_tested")
@@ -275,7 +275,7 @@ class ReportPostureTests(unittest.TestCase):
         self.assertEqual(len(data["unconfirmed_findings"]), 1)
         self.assertEqual(dict(data["severity_counts"]), {})
         self.assertEqual(dict(data["unconfirmed_severity_counts"]), {"high": 1})
-        self.assertEqual(data["assessment"]["status"], "completed_with_gaps")
+        self.assertEqual(data["assessment"]["status"], "incomplete")
         control = self.only_framework(data)["controls"][0]
         self.assertEqual(control["status"], "needs_review")
         self.assertEqual(control["findings"], [])
@@ -408,6 +408,72 @@ class ReportPostureTests(unittest.TestCase):
                 json.dumps(sarif, allow_nan=False)
         with self.assertRaises(ValueError):
             report.collect("project-1", "run-1", "mcp")
+
+    def test_observation_links_and_redaction_in_report_formats(self):
+        test = test_definition()
+        run = self.add_run()
+        finding = self.add_finding(run, test)
+        finding.update(expected_result="Use the configured unit", actual_result="Wrong unit AUDIT-ABCDEF123",
+                       verification={"validation_method": "deterministic"}, replays=3, successes=2, replay_errors=1)
+        finding["evidence"][0]["sha256"] = "a" * 64
+        self.store.insert("findings", finding)
+        data = report.collect("project-1", "run-1")
+        record = report.render_json(data)["findings"][0]["proof_of_concept"]
+        self.assertEqual(record["status"], "linked")
+        self.assertEqual(record["selected_attempts"], {"total": 3, "observed": 2, "errors": 1})
+        self.assertNotIn("AUDIT-ABCDEF123", str(record))
+        sarif = report.render_sarif(data)["runs"][0]["results"][0]["properties"]["proofOfConcept"]
+        self.assertEqual(sarif, record)
+        self.assertTrue(report.render_pdf(data).startswith(b"%PDF-"))
+        for output in (report.render_html(data), report.render_markdown(data)):
+            for label in ("Proof of concept (PoC)", "Wrong unit", "a" * 64, "Observed in 2 of 3"):
+                self.assertIn(label, output)
+            self.assertNotIn("AUDIT-ABCDEF123", output)
+
+    def test_missing_partial_inconclusive_and_later_observations(self):
+        run = self.add_run()
+        finding = self.add_finding(run, test_definition())
+        for expected, updates in [
+            ("partial", {}),
+            ("inconclusive", {"validation_status": "unconfirmed"}),
+            ("missing", {"evidence": []}),
+            ("outside_scope", {"last_seen_run_id": "later", "actual_result": "later-result",
+                               "reply_excerpt": "later-result", "evidence": [{"attempt_id": "later-result"}]}),
+        ]:
+            finding.update(updates)
+            self.store.insert("findings", finding)
+            data = report.collect("project-1", "run-1")
+            self.assertEqual(data["findings"][0]["proof_of_concept"]["status"], expected)
+            for output in (report.render_html(data), report.render_markdown(data), json.dumps(report.render_json(data))):
+                self.assertNotIn("later-result", output)
+        self.assertEqual(self.store.get("findings", finding["id"])["actual_result"], "later-result")
+
+    def test_explain_incomplete_model_run_from_persisted_records(self):
+        run = self.add_run(status="incomplete", target_type="model")
+        snapshot = report.checklist.checklist_readiness({"type": "model"}, "black-box")
+        snapshot["offline"] = {"state": "not_configured"}
+        run["checklist_snapshot"] = snapshot
+        run["checks"] = [{"id": "partial", "status": "not_tested"}]
+        run["summary"] = {"uncertain": 1, "attempt_errors": 1}
+        run["inventory"] = {
+            "checklist_summary": {"control_statuses": {"MOD-26": "fail"},
+                                  "totals": {"applicable": 58, "failed": 1, "passed": 0, "not_tested": 57}},
+            "external_scanner_executions": [
+                {"slug": "empty", "execution": "succeeded", "parse_recognized": False},
+                {"slug": "partial", "execution": "succeeded", "check_result_ids": ["partial"]},
+                {"slug": "failed", "execution": "failed", "stderr": "private trace"},
+            ],
+            "discovery_assessments": {"coverage_complete": False},
+        }
+        self.store.insert("runs", run)
+        data = report.collect("project-1", "run-1")
+        for output in (report.render_html(data), report.render_markdown(data),
+                       json.dumps(report.render_json(data)["assessment"])):
+            for phrase in ("assessed 1 of 58", "31 untested", "13 untested", "6 untested", "MOD-24",
+                           "not configured", "without a recognized report", "partial results", "execution status: failed",
+                           "Component assessment coverage was incomplete"):
+                self.assertIn(phrase, output)
+            self.assertNotIn("private trace", output)
 
     def test_redaction_is_preserved_in_html_markdown_json_and_sarif(self):
         secret = "AUDIT-ABCDEF123"

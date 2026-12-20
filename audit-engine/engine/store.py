@@ -54,7 +54,7 @@ FILTERABLE = {
     "remediation_tasks": frozenset(("id", "project_id", "target_id", "run_id", "finding_id", "organization_id", "status")),
 }
 ACTIVE_RUN_STATUSES = frozenset(("queued", "running", "paused"))
-TERMINAL_RUN_STATUSES = frozenset(("completed", "completed_with_gaps", "failed", "cancelled", "interrupted"))
+TERMINAL_RUN_STATUSES = frozenset(("completed", "incomplete", "completed_with_gaps", "failed", "cancelled", "interrupted"))
 _TABLE_RE = re.compile(r"^[a-z_]+$")
 _ORDER_RE = re.compile(r"^[a-z_]+ (ASC|DESC)$", re.IGNORECASE)
 _INTERNAL_FIELDS = frozenset(("_id", "_rev", "active_slot"))

@@ -53,7 +53,7 @@ def wait(run_id, allow_cancelled=False):
         r = ok(c.get(f"{ENGINE}/runs/{run_id}"))
         if r["status"] not in ("queued", "running"):
             if not allow_cancelled:
-                expected = "completed_with_gaps" if has_assessment_gaps(r) else "completed"
+                expected = "incomplete" if has_assessment_gaps(r) else "completed"
                 check(r["status"] == expected,
                       f"run {run_id}: expected {expected} (got {r['status']})")
             return r

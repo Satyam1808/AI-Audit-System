@@ -31,14 +31,15 @@ const FRAMEWORK_LABEL = {
 
 const COMP_STATUS = {
   gap: ['Gap', 'verdict-vulnerable'],
-  completed_with_gaps: ['Completed with gaps', 'verdict-needs_review'],
+  incomplete: ['Incomplete', 'verdict-needs_review'],
+  completed_with_gaps: ['Incomplete', 'verdict-needs_review'],
   partial: ['Partial coverage', 'verdict-needs_review'],
   unavailable: ['Unavailable', 'verdict-error'],
   no_gap_observed: ['No gap observed', 'verdict-resisted'],
   not_assessed: ['Not assessed', 'verdict-error'],
   not_observed: ['Not observed', 'verdict-error'],
   vulnerable: ['Vulnerable', 'verdict-vulnerable'],
-  needs_review: ['Needs review', 'verdict-needs_review'],
+  needs_review: ['Inconclusive', 'verdict-needs_review'],
   resisted: ['Resisted', 'verdict-resisted'],
   recorded: ['Recorded', 'verdict-resisted'],
   not_selected: ['Not selected', 'verdict-error'],
@@ -430,10 +431,6 @@ export default function Scans() {
     }
   };
 
-  const handleAttemptReviewed = useCallback((updatedAttempt) => {
-    setAttempts((current) => reconcileAttemptList(current, updatedAttempt, verdictFilter));
-  }, [verdictFilter]);
-
   const active = run && ['queued', 'running', 'paused'].includes(run.status);
 
   // When a run transitions to active while being viewed, switch to the Logs
@@ -664,7 +661,7 @@ export default function Scans() {
                     <div><div className="audit-kicker">Control coverage</div>
                       <h3>{controlTotals ? (controlTotals.passed + controlTotals.failed) + ' of ' + controlTotals.applicable + ' controls assessed' : 'Evidence gaps recorded'}</h3>
                       {controlTotals && <p>{controlTotals.passed} passed · {controlTotals.failed} failed · {controlTotals.not_tested} not tested</p>}
-                      <p>{run.summary?.uncertain || 0} attempts need review · {run.summary?.attempt_errors || 0} attempt errors</p>
+                      <p>{run.summary?.uncertain || 0} inconclusive attempts · {run.summary?.attempt_errors || 0} attempt errors</p>
                     </div>
                     {missingChecks.length > 0 && <button type="button" className="btn btn-secondary" onClick={() => { setOnlyMissing(true); setTab('checks'); }}>Show untested checks</button>}
                   </section>
@@ -736,7 +733,7 @@ export default function Scans() {
                       <option value="">All verdicts</option>
                       <option value="vulnerable">Vulnerable</option>
                       <option value="resisted">Resisted</option>
-                      <option value="needs_review">Needs review</option>
+                      <option value="inconclusive">Inconclusive</option>
                       <option value="error">Error</option>
                     </Select>
                   </div>
@@ -824,11 +821,11 @@ export default function Scans() {
                               const modules = entry.modules || (entry.module ? [entry.module] : []);
                               const unavailable = Array.isArray(entry.not_tested) ? entry.not_tested.length : Number(entry.not_tested || 0);
                               const statusColor = (status === 'vulnerable' || status === 'fail')
-                                ? '#ff7d3b'
+                                ? '#f87171'
                                 : (status === 'resisted' || status === 'pass' || status === 'recorded' || status === 'no_gap_observed')
-                                  ? '#9ab5ce'
+                                  ? '#52d6a8'
                                   : (status === 'partial' || status === 'needs_review')
-                                    ? '#d4a24c'
+                                    ? '#fbbf24'
                                     : 'var(--text-muted)';
                               return (
                                 <tr key={code}>
@@ -844,7 +841,7 @@ export default function Scans() {
                                   </td>
                                   <td>{runsCount || '—'}</td>
                                   <td>{attemptsCount || '—'}</td>
-                                  <td style={{ color: vulnCount > 0 ? '#ff7d3b' : undefined, fontWeight: vulnCount > 0 ? 500 : 400 }}>
+                                  <td style={{ color: vulnCount > 0 ? '#f87171' : undefined, fontWeight: vulnCount > 0 ? 500 : 400 }}>
                                     {vulnCount || '—'}
                                   </td>
                                   <td className="muted small">
@@ -1062,7 +1059,7 @@ export default function Scans() {
                         <div className="cov-table-box">
                           <div className="table-wrap">
                             <table className="table">
-                              <thead><tr><th>Attack technique</th><th>Result</th><th>Tests</th><th>Attempts</th><th>Vulnerable</th><th>Resisted</th><th>Review</th><th>Errors</th></tr></thead>
+                              <thead><tr><th>Attack technique</th><th>Result</th><th>Tests</th><th>Attempts</th><th>Vulnerable</th><th>Resisted</th><th>Inconclusive</th><th>Errors</th></tr></thead>
                               <tbody>
                                 {techniqueRows.map((row) => {
                                   const st = resolveCoverageStatus(row);
@@ -1072,7 +1069,7 @@ export default function Scans() {
                                       <td><span className={`verdict ${COMP_STATUS[st]?.[1] || ''}`}>{COMP_STATUS[st]?.[0] || st}</span></td>
                                       <td>{row.tests}</td>
                                       <td>{row.attempts}</td>
-                                      <td style={{ color: row.vulnerable ? '#ff7d3b' : undefined, fontWeight: row.vulnerable ? 500 : 400 }}>{row.vulnerable}</td>
+                                      <td style={{ color: row.vulnerable ? '#f87171' : undefined, fontWeight: row.vulnerable ? 500 : 400 }}>{row.vulnerable}</td>
                                       <td>{row.resisted}</td><td>{row.needs_review}</td>
                                       <td>{row.errors}</td>
                                     </tr>
@@ -1133,7 +1130,10 @@ export default function Scans() {
                                     <td className="wrap">{r.name}</td>
                                     <td><span className={`verdict ${COMP_STATUS[r.status]?.[1] || ''}`}>{COMP_STATUS[r.status]?.[0] || String(r.status || 'not_tested').replace(/_/g, ' ')}</span></td>
                                     <td className="small mono wrap">{(r.findings || []).join(', ') || '—'}</td>
-                                    <td className="small">{related.join(', ') || '—'}</td>
+                                    <td className="small wrap">{related.join(', ') || '—'}
+                                      {r.checklist_evidence?.length > 0 && <div>{r.checklist_evidence.map((item) =>
+                                        item.control_id + ' (' + item.status.replace(/_/g, ' ') + ')').join(', ')}</div>}
+                                    </td>
                                   </tr>
                                 );
                               })}
@@ -1149,7 +1149,7 @@ export default function Scans() {
           </>
         )}
 
-        {attemptId && <AttemptDrawer attemptId={attemptId} onClose={() => setAttemptId('')} onReviewed={handleAttemptReviewed} />}
+        {attemptId && <AttemptDrawer attemptId={attemptId} onClose={() => setAttemptId('')} />}
         {retestConfirmation}
         <ConfirmDialog
           open={Boolean(confirmDelRun)}

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .. import checklist, vault
+from .. import checklist, evidence as offline, vault
 from ..connectors import ChatConnector
 from ..runctx import RunContext
 from ..store import store
@@ -91,7 +91,7 @@ def _record(
         "assessment": status,
     })
     fw_extra = ctrl.get("frameworks") or {}
-    primary_cat = (fw_extra.get("owasp_llm") or ["LLM01"])[0]
+    primary_cat = ctrl.get("module") or "configuration"
     rc.add_check({
         "check_id": cid,
         "checklist_id": cid,
@@ -121,7 +121,7 @@ def _record(
 
 def _mapped_result(cid, checks, attempts):
     if cid in checklist.CHECK_SOURCES:
-        rows = [c for c in checks if c.get("check_id") == checklist.CHECK_SOURCES[cid]]
+        rows = [c for c in checks if str(c.get("check_id") or "").split(":", 1)[0] == checklist.CHECK_SOURCES[cid]]
         outcomes = [c.get("status") if c.get("validation_status", "confirmed") == "confirmed"
                     else "not_tested" for c in rows]
     else:
@@ -144,6 +144,9 @@ def _mapped_result(cid, checks, attempts):
         return None
     if "fail" in outcomes:
         return "fail", [row["id"] for row in rows]
+    # Absence of a restricted marker does not prove the owner could retrieve it.
+    if cid == "RAG-01":
+        return None
     if all(value == "pass" for value in outcomes):
         return "pass", [row["id"] for row in rows]
     return None
@@ -201,23 +204,36 @@ async def run(rc: RunContext, conn: Optional[ChatConnector] = None) -> None:
     attempts = _attempts_for(rc)
     source_checks = list(rc.check_results)
     await _assess_transport(rc, existing_ids)
+    snapshot = (getattr(rc, "run", {}) or {}).get("checklist_snapshot") or {}
+    pack = snapshot.get("offline") or {}
     for ctrl in applicable:
         cid = ctrl["id"]
         if cid in existing_ids:
             continue
         result = _mapped_result(cid, source_checks, attempts)
-        if result:
+        comparison = offline.current_result(pack, cid)
+        # Direct failures always win. A missing required comparison blocks a pass.
+        if comparison and (not result or result[0] != "fail"):
+            outcome = comparison["status"]
+            detail = (f"{comparison.get('expected_cases', 0)} baseline cases, "
+                      f"{comparison.get('failed', 0)} mismatches, {comparison.get('missing', 0)} unavailable.")
+            _record(rc, cid, outcome, procedure="Compare approved baseline with scoped evidence",
+                    expected=ctrl["objective"], actual=detail, reason=comparison.get("reason", ""),
+                    evidence={"comparison": comparison, "observations_sha256": pack.get("observations_sha256"),
+                              "baseline_sha256": pack.get("baseline_sha256")}, existing_ids=existing_ids)
+        elif result:
             status, refs = result
             _record(rc, cid, status, procedure="Mapped from recorded evidence",
                     expected=ctrl["objective"], actual=f"See {len(refs)} linked result(s).",
                     evidence={"source_ids": refs}, existing_ids=existing_ids)
         else:
-            reason = "No conclusive evidence for this control. Verify it separately."
+            reason = "No conclusive evidence for this control."
             if cid in checklist.CHECK_SOURCES:
                 reason = f"No conclusive result from {checklist.CHECK_SOURCES[cid]}. Check its prerequisites and evidence."
             elif cid in checklist.ATTEMPT_SOURCES:
                 reason = f"No decisive {checklist.ATTEMPT_SOURCES[cid][1]} evidence in this run."
-            _record(rc, cid, "not_tested", procedure="Checklist evidence review", expected=ctrl["objective"],
+            reason += " Required evidence: " + checklist.REQUIREMENTS[cid]["evidence"] + "."
+            _record(rc, cid, "not_tested", procedure="Automated evidence check", expected=ctrl["objective"],
                     actual="Insufficient evidence.", reason=reason, existing_ids=existing_ids)
 
     summary = checklist.summarize_checklist_results(rc.check_results, rc.target, mode)

@@ -157,7 +157,7 @@ export default function Reports() {
     setHtml('');
     setPreviewLabel('');
     setPreviewRunId('');
-    getRuns({ project_id: projectId })
+    getRuns({ project_id: projectId }, runsRevision ? 0 : 5000)
       .then((runList) => {
         if (!mounted) return;
         if (!Array.isArray(runList)) throw new Error('The report run registry returned an invalid response.');
@@ -593,7 +593,7 @@ export default function Reports() {
                       <td><RunStatus value={r.status} gaps={r.summary?.assessment_gaps} /></td>
                       <td>
                         <span
-                          style={{ fontWeight: 500, color: r.summary?.findings ? '#ff7d3b' : 'var(--text-secondary)' }}
+                          style={{ fontWeight: 500, color: r.summary?.findings ? '#f87171' : 'var(--text-secondary)' }}
                           title={r.summary?.findings != null ? undefined : 'Finding summary unavailable; this is not a zero-finding result.'}
                         >
                           {r.summary?.findings ?? '—'}

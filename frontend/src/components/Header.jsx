@@ -122,14 +122,7 @@ export default function Header() {
           <div
             className="modal-card"
             onClick={(e) => e.stopPropagation()}
-            style={{
-              maxWidth: 430,
-              background: '#18181c',
-              border: '1px solid #2c2c38',
-              borderRadius: 14,
-              overflow: 'hidden',
-              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.75)',
-            }}
+            style={{ maxWidth: 430, overflow: 'hidden' }}
           >
             <div style={{ padding: '24px 24px 18px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 14 }}>
@@ -137,13 +130,13 @@ export default function Header() {
                   style={{
                     width: 44,
                     height: 44,
-                    borderRadius: 10,
-                    background: 'rgba(255, 80, 24, 0.12)',
-                    border: '1px solid rgba(255, 80, 24, 0.3)',
+                    borderRadius: 14,
+                    background: 'rgba(99, 102, 241, 0.16)',
+                    border: '1px solid rgba(129, 140, 248, 0.35)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    color: '#ff5018',
+                    color: '#818cf8',
                     fontSize: '1.3rem',
                     flexShrink: 0,
                   }}
@@ -151,59 +144,31 @@ export default function Header() {
                   <FiLogOut />
                 </div>
                 <div>
-                  <h3 style={{ fontSize: '1.08rem', fontWeight: 700, color: '#ffffff', margin: 0 }}>
+                  <h3 style={{ fontSize: '1.06rem', fontWeight: 600, color: '#f4f7ff', margin: 0 }}>
                     Confirm Sign Out
                   </h3>
-                  <p style={{ fontSize: '0.8rem', color: '#8b8888', margin: '3px 0 0' }}>
-                    Terminate current operator session
+                  <p style={{ fontSize: '0.8rem', color: '#7d91b5', margin: '3px 0 0' }}>
+                    End your current session
                   </p>
                 </div>
               </div>
-              <p style={{ fontSize: '0.86rem', color: '#e0dede', lineHeight: 1.5, margin: 0 }}>
+              <p style={{ fontSize: '0.85rem', color: '#c4d1ea', lineHeight: 1.5, margin: 0 }}>
                 Are you sure you want to sign out of the AI System Audit console? You will need to enter credentials to sign back in.
               </p>
             </div>
 
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'flex-end',
-                gap: 10,
-                padding: '14px 24px',
-                borderTop: '1px solid #2c2c38',
-                background: '#141417',
-              }}
-            >
+            <div className="modal-actions">
               <button
                 type="button"
                 className="btn btn-ghost"
                 onClick={() => setShowLogoutConfirm(false)}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: 8,
-                  color: '#e0dede',
-                  border: '1px solid #2c2c38',
-                  background: '#1f1f26',
-                  fontSize: '0.85rem',
-                  cursor: 'pointer',
-                }}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                className="btn"
+                className="btn btn-primary"
                 onClick={confirmLogout}
-                style={{
-                  padding: '8px 20px',
-                  borderRadius: 8,
-                  background: '#ff5018',
-                  color: '#ffffff',
-                  fontWeight: 600,
-                  fontSize: '0.85rem',
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
               >
                 Sign Out
               </button>

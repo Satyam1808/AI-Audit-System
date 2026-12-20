@@ -39,7 +39,7 @@ test('dashboard KPI cards exclude needs review and navigate to open and resolved
   });
   const page = await mountPage(<MemoryRouter initialEntries={['/']}><Dashboard /><LocationProbe /></MemoryRouter>);
 
-  expect(page.container.textContent).not.toContain('Needs review');
+  expect(page.container.textContent).not.toContain('Inconclusive');
   expect(page.container.textContent).not.toContain('Uncertain');
   const openCard = elementWithText(page.container, '.stats-card', 'Open findings');
   expect(openCard.textContent).toContain('3');
@@ -102,7 +102,7 @@ test('dashboard renders posture metrics, trend and target health without unused 
   expect(text).toContain('67%');
   expect(text).toContain('Verdict distribution');
   expect(text).toContain('16 recorded outcome(s)');
-  expect(text).toContain('Needs review');
+  expect(text).toContain('Inconclusive');
   expect(text).not.toContain('Uncertain');
   // Target posture table
   expect(text).toContain('Target posture');

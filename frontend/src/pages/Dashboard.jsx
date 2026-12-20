@@ -6,7 +6,7 @@ import {
 } from 'react-icons/fi';
 import { getDashboard, isEngineOutage } from '../services/api';
 import {
-  ProjectPicker, useProject, Sev, SevBar, RunStatus, fmtTime, SEVERITIES, SEV_COLORS, TYPE_LABELS,
+  ProjectPicker, useProject, Sev, RunStatus, fmtTime, SEVERITIES, SEV_COLORS, TYPE_LABELS,
 } from '../components/audit/common';
 
 const COV_LABEL = {
@@ -18,8 +18,8 @@ const COV_LABEL = {
   complete: 'Completed',
   completed: 'Completed',
   failed: 'Failed',
-  incomplete: 'In progress',
-  completed_with_gaps: 'Completed with gaps', partial: 'Partial coverage', needs_review: 'Needs review',
+  in_progress: 'In progress', incomplete: 'Incomplete',
+  completed_with_gaps: 'Incomplete', partial: 'Partial coverage', needs_review: 'Inconclusive',
   unavailable: 'Unavailable',
   not_selected: 'Not selected',
   not_assessed: 'Not assessed',
@@ -34,22 +34,151 @@ const COV_TONE = {
 };
 
 const RISK_TONE = (score) => {
-  if (score >= 76) return { color: '#ff5018', label: 'Critical risk' };
-  if (score >= 51) return { color: '#ff7d3b', label: 'Elevated risk' };
-  if (score >= 26) return { color: '#d4a24c', label: 'Moderate risk' };
-  if (score > 0) return { color: '#7c9bb8', label: 'Low risk' };
-  return { color: '#7c9bb8', label: 'No open findings' };
+  if (score >= 76) return { color: '#f87171', label: 'Critical risk' };
+  if (score >= 51) return { color: '#7c7ff5', label: 'Elevated risk' };
+  if (score >= 26) return { color: '#60b8f7', label: 'Moderate risk' };
+  if (score > 0) return { color: '#52d6a8', label: 'Low risk' };
+  return { color: '#52d6a8', label: 'No open findings' };
 };
 
-function Stat({ icon, label, value, sub, onClick }) {
+function KpiSparkVisual({ variant }) {
+  if (variant === 'wave-dots') {
+    const pts = [];
+    for (let i = 0; i < 28; i += 1) {
+      const x = (i / 27) * 240;
+      const yBase = 28 + Math.sin(i * 0.48) * 14;
+      for (let j = -1; j <= 1; j += 1) {
+        const y = yBase + j * 5 + Math.cos(i * 0.9 + j) * 2;
+        const opacity = j === 0 ? 0.9 : 0.42;
+        const color = i < 12 ? '#6366f1' : i < 20 ? '#60b8f7' : '#818cf8';
+        pts.push(
+          <circle
+            key={`${i}-${j}`}
+            className="kpi-wave-dot"
+            cx={x.toFixed(1)}
+            cy={y.toFixed(1)}
+            r={j === 0 ? 1.8 : 1.25}
+            fill={color}
+            opacity={opacity}
+            style={{ animationDelay: `${(i * 0.08 + (j + 1) * 0.12).toFixed(2)}s` }}
+          />,
+        );
+      }
+    }
+    return (
+      <svg className="dash-kpi-visual" viewBox="0 0 240 54" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="kpiWaveFill" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#4f46e5" stopOpacity="0.22" />
+            <stop offset="55%" stopColor="#60b8f7" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#818cf8" stopOpacity="0.06" />
+          </linearGradient>
+        </defs>
+        <path className="kpi-area-path" d="M0 32 Q30 8 60 28 T120 26 T180 18 T240 28 L240 54 L0 54 Z" fill="url(#kpiWaveFill)" />
+        {pts}
+      </svg>
+    );
+  }
+  if (variant === 'dot-matrix') {
+    const dots = [];
+    const cols = 14;
+    const rows = 4;
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const x = 8 + (c / (cols - 1)) * 224;
+        const y = 10 + (r / (rows - 1)) * 36;
+        const active = (r * 3 + c) % 4 === 0 || (c > 8 && r > 1);
+        dots.push(
+          <circle
+            key={`${r}-${c}`}
+            className="kpi-matrix-dot"
+            cx={x.toFixed(1)}
+            cy={y.toFixed(1)}
+            r={active ? 2.4 : 1.7}
+            fill={c % 3 === 0 ? '#7c7ff5' : '#93b4ff'}
+            opacity={active ? 0.88 : 0.34}
+            style={{ animationDelay: `${((c * 0.11 + r * 0.18) % 2.4).toFixed(2)}s` }}
+          />,
+        );
+      }
+    }
+    return (
+      <svg className="dash-kpi-visual" viewBox="0 0 240 54" preserveAspectRatio="none" aria-hidden="true">
+        {dots}
+      </svg>
+    );
+  }
+  if (variant === 'area-mint') {
+    return (
+      <svg className="dash-kpi-visual" viewBox="0 0 240 54" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="kpiAreaMint" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#52d6a8" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="#52d6a8" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="kpiAreaStroke" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#60b8f7" />
+            <stop offset="50%" stopColor="#52d6a8" />
+            <stop offset="100%" stopColor="#7c7ff5" />
+          </linearGradient>
+        </defs>
+        <path
+          className="kpi-area-path"
+          d="M0 40 C26 14 54 14 82 32 C108 48 134 42 158 26 C182 10 212 14 240 24 L240 54 L0 54 Z"
+          fill="url(#kpiAreaMint)"
+        />
+        <path
+          className="kpi-line-path"
+          d="M0 40 C26 14 54 14 82 32 C108 48 134 42 158 26 C182 10 212 14 240 24"
+          fill="none"
+          stroke="url(#kpiAreaStroke)"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+  const linePts = [
+    [6, 12], [26, 20], [46, 24], [66, 32], [86, 38], [106, 40],
+    [126, 38], [146, 36], [166, 34], [186, 31], [206, 26], [230, 18],
+  ];
   return (
-    <div className={`stats-card${onClick ? ' clickable' : ''}`} onClick={onClick}>
-      <div className="stats-icon">{icon}</div>
-      <div className="stats-info">
-        <div className="stats-label">{label}</div>
-        <div className="stats-value">{value ?? '—'}</div>
-        {sub && <div className="stats-subtitle">{sub}</div>}
+    <svg className="dash-kpi-visual" viewBox="0 0 240 54" preserveAspectRatio="none" aria-hidden="true">
+      <polyline
+        className="kpi-line-path"
+        fill="none"
+        stroke="#8fa8ff"
+        strokeWidth="1.6"
+        strokeOpacity="0.65"
+        points={linePts.map(([x, y]) => `${x},${y}`).join(' ')}
+      />
+      {linePts.map(([x, y], i) => (
+        <circle
+          key={x}
+          className="kpi-node-dot"
+          cx={x}
+          cy={y}
+          r={i === linePts.length - 1 ? 3 : 2.1}
+          fill={i > 7 ? '#52d6a8' : '#a5b4fc'}
+          style={{ animationDelay: `${(0.18 + i * 0.055).toFixed(2)}s` }}
+        />
+      ))}
+    </svg>
+  );
+}
+
+function Stat({ icon, label, value, sub, onClick, variant }) {
+  return (
+    <div className={`stats-card dash-kpi-card${onClick ? ' clickable' : ''}`} onClick={onClick}>
+      <div className="dash-kpi-top">
+        <div className="dash-kpi-meta">
+          <div className="stats-label">{label}</div>
+          <div className="stats-value">{value ?? '—'}</div>
+          {sub && <div className="stats-subtitle">{sub}</div>}
+        </div>
+        <div className="stats-icon">{icon}</div>
       </div>
+      {variant && <KpiSparkVisual variant={variant} />}
     </div>
   );
 }
@@ -57,6 +186,7 @@ function Stat({ icon, label, value, sub, onClick }) {
 /** Horizontal risk gauge, 0-100, colour-coded by band. */
 function RiskGauge({ score, assessed }) {
   const tone = assessed || score ? RISK_TONE(score) : { color: 'var(--text-muted)', label: 'No assessment' };
+  const pct = Math.min(100, Math.max(0, score));
   return (
     <div className="card">
       <div className="card-header">
@@ -66,11 +196,17 @@ function RiskGauge({ score, assessed }) {
       <div className="card-body" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
         <div>
           <div className="row" style={{ alignItems: 'baseline', gap: 10 }}>
-            <div className="stats-value" style={{ fontSize: '2.15rem', color: tone.color }}>{assessed || score ? score : '—'}<span style={{ fontSize: '0.95rem', opacity: 0.75 }}>/100</span></div>
+            <div className="stats-value" style={{ fontSize: '2.15rem', color: tone.color }}>{assessed || score ? score : '—'}<span style={{ fontSize: '0.95rem', opacity: 0.72, color: 'var(--text-muted)' }}>/100</span></div>
             <div className="muted small">weighted open-risk score</div>
           </div>
-          <div style={{ position: 'relative', height: 8, borderRadius: 99, background: '#17171f', marginTop: 14, overflow: 'hidden' }}>
-            <div style={{ width: `${Math.min(100, Math.max(0, score))}%`, height: '100%', background: tone.color, borderRadius: 99, transition: 'width .4s' }} />
+          <div style={{ position: 'relative', height: 10, borderRadius: 99, background: 'rgba(118, 165, 255, 0.12)', marginTop: 14, overflow: 'hidden' }}>
+            <div className="dash-risk-fill" style={{
+              width: `${pct}%`,
+              height: '100%',
+              background: `linear-gradient(90deg, #6366f1 0%, ${tone.color} 100%)`,
+              boxShadow: `0 0 14px ${tone.color}66`,
+              borderRadius: 99,
+            }} />
           </div>
           <div className="muted small mt-1" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem' }}>
             <span>0 · none</span><span>50 · moderate</span><span>100 · critical</span>
@@ -91,7 +227,74 @@ function RiskGauge({ score, assessed }) {
   );
 }
 
-/** 30-day opened/fixed trend as paired CSS bars (no chart dependency). */
+/** Glowing SVG Donut Ring for open findings by severity. */
+function SeverityDonut({ counts, total }) {
+  const size = 176;
+  const stroke = 20;
+  const r = (size - stroke) / 2 - 4;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+
+  const segments = SEVERITIES.map((s) => {
+    const val = counts?.[s] || 0;
+    const frac = total ? val / total : 0;
+    const dash = Math.max(0, frac * circ - (val > 0 && frac < 1 ? 2 : 0));
+    const seg = { s, val, frac, dash, offset, color: SEV_COLORS[s] };
+    offset += frac * circ;
+    return seg;
+  });
+
+  return (
+    <div className="dash-donut-layout">
+      <div className="dash-donut-wrap">
+        <svg viewBox={`0 0 ${size} ${size}`} className="dash-donut-svg" aria-label={`Open findings by severity: ${total} total`}>
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke="rgba(118, 165, 255, 0.12)"
+            strokeWidth={stroke}
+          />
+          {total > 0 && segments.map((seg) => (
+            seg.val > 0 ? (
+              <circle
+                key={seg.s}
+                className="dash-donut-seg"
+                cx={size / 2}
+                cy={size / 2}
+                r={r}
+                fill="none"
+                stroke={seg.color}
+                strokeWidth={stroke}
+                strokeLinecap="butt"
+                strokeDasharray={`${seg.dash} ${circ}`}
+                strokeDashoffset={-seg.offset}
+                transform={`rotate(-90 ${size / 2} ${size / 2})`}
+              />
+            ) : null
+          ))}
+        </svg>
+        <div className="dash-donut-center">
+          <div className="dash-donut-total">{total}</div>
+          <div className="dash-donut-caption">Total open</div>
+        </div>
+      </div>
+      <div className="dash-donut-legend">
+        {segments.map((seg, i) => (
+          <div key={seg.s} className="dash-donut-legend-row" style={{ animationDelay: `${(0.18 + i * 0.06).toFixed(2)}s` }}>
+            <span className="dash-donut-swatch" style={{ background: seg.color, boxShadow: `0 0 8px ${seg.color}88` }} />
+            <span className="dash-donut-name">{seg.s}</span>
+            <span className="dash-donut-count">{seg.val}</span>
+            <span className="dash-donut-pct">{total ? Math.round(seg.frac * 100) : 0}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 30-day opened/fixed trend as glowing glass bars (no chart dependency). */
 function FindingsTrend({ trend }) {
   const rows = Array.isArray(trend) ? trend.filter((d) => d && d.date) : [];
   const max = Math.max(1, ...rows.map((d) => Math.max(d.opened || 0, d.fixed || 0)));
@@ -106,21 +309,36 @@ function FindingsTrend({ trend }) {
       <div className="card-body">
         {rows.length ? (
           <>
-            <div className="row" style={{ alignItems: 'flex-end', gap: 2, height: 120 }}>
-              {rows.map((d) => (
+            <div className="row" style={{ alignItems: 'flex-end', gap: 6, height: 148, paddingTop: 10 }}>
+              {rows.map((d, idx) => (
                 <div
                   key={d.date}
-                  style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 1, height: '100%' }}
+                  className="dash-trend-col"
+                  style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 3, height: '100%', minWidth: 4 }}
                   title={`${d.date}: ${d.opened || 0} opened · ${d.fixed || 0} resolved`}
                 >
-                  <div style={{ height: `${((d.opened || 0) / max) * 100}%`, minHeight: d.opened ? 3 : 0, background: '#ff5018', borderRadius: 2 }} />
-                  <div style={{ height: `${((d.fixed || 0) / max) * 100}%`, minHeight: d.fixed ? 3 : 0, background: '#7c9bb8', borderRadius: 2 }} />
+                  <div className="dash-trend-bar" style={{
+                    height: `${((d.opened || 0) / max) * 100}%`,
+                    minHeight: d.opened ? 5 : 0,
+                    background: 'linear-gradient(180deg, #818cf8 0%, #5b5fe8 100%)',
+                    boxShadow: d.opened ? '0 0 10px rgba(124, 127, 245, 0.35)' : 'none',
+                    borderRadius: 6,
+                    animationDelay: `${(0.14 + Math.min(idx, 20) * 0.025).toFixed(3)}s`,
+                  }} />
+                  <div className="dash-trend-bar" style={{
+                    height: `${((d.fixed || 0) / max) * 100}%`,
+                    minHeight: d.fixed ? 5 : 0,
+                    background: 'linear-gradient(180deg, #52d6a8 0%, #2dd4bf 100%)',
+                    boxShadow: d.fixed ? '0 0 10px rgba(82, 214, 168, 0.3)' : 'none',
+                    borderRadius: 6,
+                    animationDelay: `${(0.18 + Math.min(idx, 20) * 0.025).toFixed(3)}s`,
+                  }} />
                 </div>
               ))}
             </div>
-            <div className="row small muted mt-2" style={{ gap: 14 }}>
-              <span className="row" style={{ gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: '#ff5018', display: 'inline-block' }} /> opened</span>
-              <span className="row" style={{ gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: '#7c9bb8', display: 'inline-block' }} /> resolved</span>
+            <div className="row small muted mt-2" style={{ gap: 16 }}>
+              <span className="row" style={{ gap: 6 }}><span style={{ width: 9, height: 9, borderRadius: 99, background: '#7c7ff5', display: 'inline-block', boxShadow: '0 0 8px rgba(124, 127, 245, 0.65)' }} /> opened</span>
+              <span className="row" style={{ gap: 6 }}><span style={{ width: 9, height: 9, borderRadius: 99, background: '#52d6a8', display: 'inline-block', boxShadow: '0 0 8px rgba(82, 214, 168, 0.55)' }} /> resolved</span>
               <span style={{ marginLeft: 'auto' }}>{rows[0]?.date} → {rows[rows.length - 1]?.date}</span>
             </div>
           </>
@@ -130,16 +348,18 @@ function FindingsTrend({ trend }) {
   );
 }
 
-/** Verdict distribution across recorded run coverage. */
+/** Verdict distribution across recorded run coverage with tapered glass flow area. */
 function VerdictDistribution({ dist, assessment }) {
   const keys = [
-    ['vulnerable', '#ff5018', 'Vulnerable'],
-    ['resisted', '#7c9bb8', 'No gap observed'],
-    ['needs_review', '#d4a24c', 'Needs review'],
-    ['errors', '#52525b', 'Attempt errors'],
+    ['vulnerable', '#f87171', 'Vulnerable'],
+    ['resisted', '#52d6a8', 'No gap observed'],
+    ['needs_review', '#fbbf24', 'Inconclusive'],
+    ['errors', '#64748b', 'Attempt errors'],
   ];
   const total = keys.reduce((a, [k]) => a + (dist?.[k] || 0), 0);
   const statusKey = assessment?.status === 'completed' || assessment?.status === 'complete' ? 'complete' : assessment?.status;
+  const resistedPct = total ? Math.round(((dist?.resisted || 0) / total) * 100) : 0;
+
   return (
     <div className="card">
       <div className="card-header"><span><FiCrosshair /> Verdict distribution</span>
@@ -147,20 +367,40 @@ function VerdictDistribution({ dist, assessment }) {
       <div className="card-body" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
         {total ? (
           <div>
-            <div className="row" style={{ height: 10, borderRadius: 99, overflow: 'hidden', gap: 3, alignItems: 'stretch', flexWrap: 'nowrap', background: '#17171f' }}>
-              {keys.map(([k, color]) => (
-                dist?.[k] ? <div key={k} style={{ width: `${((dist[k] || 0) / total) * 100}%`, background: color, minWidth: 4 }} title={`${k}: ${dist[k]}`} /> : null
-              ))}
+            <div className="dash-flow-stats">
+              {keys.map(([k, color, label], i) => {
+                const count = dist?.[k] || 0;
+                const pct = total ? Math.round((count / total) * 100) : 0;
+                return (
+                  <div key={k} className="dash-flow-stat" style={{ animationDelay: `${(0.18 + i * 0.07).toFixed(2)}s` }}>
+                    <span className="dash-flow-lbl" title={label}>{label}</span>
+                    <span className="dash-flow-val" style={{ color }}>{count}</span>
+                    <span className="dash-flow-pct">{pct}%</span>
+                  </div>
+                );
+              })}
             </div>
-            <div className="mt-2">
-              {keys.map(([k, color, label]) => (
-                <div key={k} className="row small" style={{ padding: '5px 0' }}>
-                  <span style={{ width: 10, height: 10, borderRadius: 3, background: color, display: 'inline-block' }} />
-                  <span style={{ flex: 1 }}>{label}</span>
-                  <b style={{ color: 'var(--text-primary)' }}>{dist?.[k] || 0}</b>
-                  <span className="muted" style={{ width: 52, textAlign: 'right' }}>{total ? Math.round(((dist?.[k] || 0) / total) * 100) : 0}%</span>
-                </div>
-              ))}
+            <svg className="dash-flow-svg" viewBox="0 0 360 76" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="verdictFlowGrad" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#6366f1" stopOpacity="0.92" />
+                  <stop offset="38%" stopColor="#60b8f7" stopOpacity="0.86" />
+                  <stop offset="72%" stopColor="#52d6a8" stopOpacity="0.82" />
+                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.45" />
+                </linearGradient>
+              </defs>
+              <line x1="90" y1="6" x2="90" y2="70" stroke="rgba(165, 196, 255, 0.22)" strokeDasharray="3 4" />
+              <line x1="180" y1="6" x2="180" y2="70" stroke="rgba(165, 196, 255, 0.22)" strokeDasharray="3 4" />
+              <line x1="270" y1="6" x2="270" y2="70" stroke="rgba(165, 196, 255, 0.22)" strokeDasharray="3 4" />
+              <path
+                className="dash-flow-area"
+                d="M0 10 C60 12 100 22 160 24 C220 26 270 31 360 37 C270 45 220 50 160 52 C100 54 60 64 0 66 Z"
+                fill="url(#verdictFlowGrad)"
+              />
+            </svg>
+            <div className="dash-flow-footer">
+              <span>No-gap rate</span>
+              <b>{resistedPct}%</b>
             </div>
           </div>
         ) : <div className="empty-inline">No verdict outcomes recorded yet — run a scan.</div>}
@@ -188,7 +428,7 @@ export default function Dashboard() {
   const loadedProjectRef = useRef(null);
   const navigate = useNavigate();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     if (activeRequestRef.current?.projectId === projectId) return;
     const request = { id: ++requestRef.current, projectId };
     activeRequestRef.current = request;
@@ -196,7 +436,7 @@ export default function Dashboard() {
     if (background) setRefreshing(true);
     else setInitialLoading(true);
     try {
-      const next = await getDashboard(projectId || undefined);
+      const next = await getDashboard(projectId || undefined, Boolean(refresh));
       if (requestRef.current !== request.id) return;
       if (!next || typeof next !== 'object' || Array.isArray(next)) {
         throw new Error('The dashboard service returned an invalid response.');
@@ -296,14 +536,15 @@ export default function Dashboard() {
           </section>
           {/* Primary KPI row */}
           <div className="dash-kpi-grid mb-3">
-            <Stat icon={<FiTarget />} label="Targets" value={d.targets}
+            <Stat icon={<FiTarget />} label="Targets" value={d.targets} variant="wave-dots"
               sub={Object.entries(d.targets_by_type || {}).map(([k, v]) => `${v} ${TYPE_LABELS[k] || k}`).join(' · ') || 'none yet'}
               onClick={() => navigate('/targets')} />
-            <Stat icon={<FiActivity />} label="Scans" value={d.runs_total} sub={d.runs_active ? `${d.runs_active} running now` : 'none running'}
+            <Stat icon={<FiActivity />} label="Scans" value={d.runs_total} variant="dot-matrix"
+              sub={d.runs_active ? `${d.runs_active} running now` : 'none running'}
               onClick={() => navigate('/scans')} />
-            <Stat icon={<FiAlertTriangle />} label="Open findings" value={d.open_findings}
+            <Stat icon={<FiAlertTriangle />} label="Open findings" value={d.open_findings} variant="area-mint"
               sub={`${d.by_severity?.critical || 0} critical · ${d.by_severity?.high || 0} high`} onClick={() => navigate('/findings?status=active')} />
-            <Stat icon={<FiCheckCircle />} label="Resolved findings" value={d.fixed}
+            <Stat icon={<FiCheckCircle />} label="Resolved findings" value={d.fixed} variant="dotted-line"
               sub="Closed by clean retests or operator" onClick={() => navigate('/findings?status=fixed')} />
           </div>
 
@@ -343,27 +584,17 @@ export default function Dashboard() {
             <div className="card">
               <div className="card-header"><span>Open findings by severity</span><span className="muted small">{sevTotal} total</span></div>
               <div className="card-body">
-                <SevBar counts={d.by_severity} />
-                <div className="mt-2">
-                  {SEVERITIES.map((s) => (
-                    <div key={s} className="row small" style={{ padding: '4px 0' }}>
-                      <span style={{ width: 10, height: 10, borderRadius: 3, background: SEV_COLORS[s], display: 'inline-block' }} />
-                      <span style={{ width: 80, textTransform: 'capitalize' }}>{s}</span>
-                      <div className="progress" style={{ flex: 1, height: 6 }}>
-                        <div style={{ width: `${sevTotal ? ((d.by_severity?.[s] || 0) / sevTotal) * 100 : 0}%`, background: SEV_COLORS[s] }} />
-                      </div>
-                      <b style={{ width: 30, textAlign: 'right', color: 'var(--text-primary)' }}>{d.by_severity?.[s] || 0}</b>
-                    </div>
-                  ))}
-                </div>
+                <SeverityDonut counts={d.by_severity} total={sevTotal} />
                 {Object.entries(d.by_category_name || {}).length > 0 && (
-                  <div className="mt-2">
-                    <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>By technical category</div>
+                  <div className="dash-cat-list">
+                    <div className="small" style={{ fontWeight: 500, marginBottom: 8, color: 'var(--text-secondary)' }}>By technical category</div>
                     {Object.entries(d.by_category_name).map(([name, count]) => (
-                      <div key={name} className="row small" style={{ padding: '3px 0' }}>
-                        <span style={{ width: 10, height: 10, borderRadius: 3, background: 'var(--accent-cyan)', display: 'inline-block' }} />
-                        <span className="wrap" style={{ flex: 1 }}>{name}</span>
-                        <b style={{ width: 30, textAlign: 'right', color: 'var(--text-primary)' }}>{count}</b>
+                      <div key={name} className="row small" style={{ padding: '4px 0', gap: 10 }}>
+                        <span className="wrap" style={{ flex: 1, color: 'var(--text-secondary)' }}>{name}</span>
+                        <div className="dash-cat-bar-track">
+                          <div className="dash-cat-bar-fill" style={{ width: `${sevTotal ? Math.min(100, (count / sevTotal) * 100) : 0}%` }} />
+                        </div>
+                        <b style={{ width: 28, textAlign: 'right', color: '#f4f7ff' }}>{count}</b>
                       </div>
                     ))}
                   </div>
@@ -393,7 +624,7 @@ export default function Dashboard() {
                       >
                         <td style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{row.name}</td>
                         <td className="small">{TYPE_LABELS[row.type] || row.type} · {row.audit_mode || 'grey-box'}</td>
-                        <td><b style={{ color: row.open_findings > 0 ? '#ff7d3b' : 'var(--text-primary)', fontWeight: 600 }}>{row.open_findings}</b></td>
+                        <td><b style={{ color: row.open_findings > 0 ? '#f87171' : 'var(--text-primary)', fontWeight: 600 }}>{row.open_findings}</b></td>
                         <td>{row.last_run_status ? <RunStatus value={row.last_run_status} gaps={row.assessment_gaps} /> : <span className="muted small">never scanned</span>}</td>
                         <td className="small muted">{row.last_scanned ? fmtTime(row.last_scanned) : '—'}</td>
                       </tr>
@@ -417,7 +648,7 @@ export default function Dashboard() {
                           <div className="muted small">{row.category_name || row.category || row.test_id}
                             {(row.attack_types || []).length ? ` · ${row.attack_types.join(', ')}` : ''}</div>
                         </td>
-                        <td style={{ textAlign: 'right' }}><b style={{ color: '#ff7d3b', fontWeight: 600 }}>{row.count}</b><div className="muted small">finding(s)</div></td>
+                        <td style={{ textAlign: 'right' }}><b style={{ color: '#818cf8', fontWeight: 600 }}>{row.count}</b><div className="muted small">finding(s)</div></td>
                       </tr>
                     ))}
                   </tbody>

@@ -126,7 +126,7 @@ class TargetScopedReportTests(unittest.TestCase):
         for text in (html_out, md_out):
             low = text.lower()
             self.assertNotIn("uncertain", low)
-            self.assertIn("completed with gaps", low)
+            self.assertIn("incomplete", low)
             self.assertNotIn("human review", low)
             self.assertNotIn("remediation plan", low)
             self.assertIn("Detailed report agent narrative.", text)

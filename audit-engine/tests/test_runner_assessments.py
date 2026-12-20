@@ -324,7 +324,7 @@ class RegisteredScanTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_registered_model_reply_through_final_report(self):
         final = await self.execute(self.context())
-        self.assertEqual(final["status"], "completed", final["logs"][-6:])
+        self.assertEqual(final["status"], "incomplete", final["logs"][-6:])
         self.assertEqual(final["inventory"]["preflight"]["latency_ms"], 494)
         self.assertEqual(final["inventory"]["orchestrator_plan"]["priority_risks"], ["coverage"])
         self.assertEqual(final["summary"]["attempts"], 1)
@@ -346,7 +346,7 @@ class RegisteredScanTests(unittest.IsolatedAsyncioTestCase):
                 self.ask.side_effect = [('{"priority_risks":{"bad":1},"model":"spoof"}', ""),
                                         ("Summary", ""), ("Narrative", "")]
                 final = await self.execute(self.context(kind, artifact if kind == "model" else None))
-                self.assertEqual(final["status"], "completed", final["logs"][-6:])
+                self.assertEqual(final["status"], "incomplete", final["logs"][-6:])
                 inventory = final["inventory"]
                 self.assertEqual(inventory["orchestrator_plan"]["model"], "Test provider")
                 self.assertEqual(inventory["orchestrator_plan"]["priority_risks"], [])
@@ -384,14 +384,14 @@ class RegisteredScanTests(unittest.IsolatedAsyncioTestCase):
     async def test_auditor_timeout_is_advisory(self):
         self.ask.side_effect = [TimeoutError(), ("Summary", ""), ("Narrative", "")]
         final = await self.execute(self.context())
-        self.assertEqual(final["status"], "completed")
+        self.assertEqual(final["status"], "incomplete")
         self.assertEqual(final["summary"]["attempts"], 1)
         self.assertTrue(any("TimeoutError" in line for line in final["logs"]))
 
     async def test_only_advisory_input_can_use_pinned_target_fallback(self):
         with patch.object(runner.roles, "is_configured", return_value=False):
             final = await self.execute(self.context())
-        self.assertEqual(final["status"], "completed", final["logs"][-6:])
+        self.assertEqual(final["status"], "incomplete", final["logs"][-6:])
         self.assertEqual(final["inventory"]["orchestrator_plan"]["notes"], "OK")
         self.assertEqual(self.send.await_count, 3)
         self.assertNotIn("ai_summary", final["summary"])
@@ -440,14 +440,12 @@ class FinalizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(final["status"], "failed")
         self.assertIn("simulated storage offline", final["error"])
 
-    async def test_untested_checks_finish_completed_with_gap_flag_only(self):
-        # Binary outcome policy: untested controls keep the run Completed and
-        # are recorded as data (assessment_gaps), never as a separate status.
+    async def test_untested_checks_are_terminal_incomplete(self):
         store = MemoryStore()
         rc = make_context(store)
         final = await self._execute_with(rc, store, add_gap=True)
-        self.assertEqual(final["status"], "completed")
-        self.assertEqual(final["stage"], "completed")
+        self.assertEqual(final["status"], "incomplete")
+        self.assertEqual(final["stage"], "incomplete")
         self.assertTrue(final["summary"]["assessment_gaps"])
 
     async def test_initial_storage_failure_is_contained_and_terminal_when_writes_recover(self):
@@ -506,7 +504,7 @@ class FinalizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(runner._plugin_skip_reason(promptfoo, model_target))
         self.assertIsNone(runner._plugin_skip_reason(pyrit, model_target))
 
-    async def test_judge_cross_verification_filters_external_false_positives(self):
+    async def test_conflicting_external_signal_cannot_become_a_pass(self):
         store = MemoryStore()
         parsed = tools_mgr.parse_promptfoo_output({
             "results": {"results": [{
@@ -532,9 +530,9 @@ class FinalizationTests(unittest.IsolatedAsyncioTestCase):
             })),
         ):
             await runner._run_external_plugin_loop(rc, None, "chatbot", {"source_path": ""})
-        self.assertEqual(rc.check_results[0]["status"], "pass")
-        self.assertTrue(rc.check_results[0]["evidence"]["false_positive_filtered"])
-        self.assertTrue(any("[FALSE-POSITIVE FILTER]" in line for line in rc._logs))
+        self.assertEqual(rc.check_results[0]["status"], "not_tested")
+        self.assertTrue(rc.check_results[0]["evidence"]["conflicting_verdicts"])
+        self.assertTrue(any("[CONFLICTING EVIDENCE]" in line for line in rc._logs))
 
 
 if __name__ == "__main__":

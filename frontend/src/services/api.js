@@ -14,6 +14,13 @@ export const setToken = (token) => {
   else localStorage.removeItem(TOKEN_KEY);
 };
 
+// Drop cached data when a different browser tab changes the session.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === TOKEN_KEY || event.key === null) clearGetCache();
+  });
+}
+
 // Smart toast deduplication to prevent double/triple stacked error alerts
 const toastThrottleMap = new Map();
 export const notifyError = (msg) => {
@@ -198,7 +205,7 @@ export const rejectPlan = (id) => data(auditApi.post(`/plans/${id}/reject`));
 /* ── Test library (dynamic attack types & categories) ── */
 export const getLibrary = () => engineGet('/library', {}, STATIC_CACHE_TTL);
 
-export const getRuns = (params) => engineGet('/runs', { params });
+export const getRuns = (params, ttl = 0) => engineGet('/runs', { params }, ttl);
 export const getRun = (id) => engineGet(`/runs/${id}`);
 
 /**
@@ -218,6 +225,7 @@ export const openRunEventStream = (id, { onEvent, onFallback } = {}) => {
   const listeners = names.map((name) => {
     const handler = (ev) => {
       try {
+        if (name === 'terminal') clearGetCache();
         onEvent?.(name, ev.data ? JSON.parse(ev.data) : null);
       } catch {
         /* ignore malformed frames; polling remains the source of truth */
@@ -258,7 +266,8 @@ export const getChecklist = (targetType, auditMode) => engineGet('/checklist', {
 export const previewTargetChecklist = (body) => data(auditApi.post('/targets/checklist-preview', body));
 export const getTargetChecklistPreview = (id) => engineGet(`/targets/${id}/checklist-preview`);
 export const updateRunSignoff = (runId, body) => data(auditApi.put(`/runs/${runId}/signoff`, body));
-export const getDashboard = (projectId) => engineGet('/dashboard', { params: { project_id: projectId } });
+export const getDashboard = (projectId, refresh = false) =>
+  engineGet('/dashboard', { params: { project_id: projectId } }, refresh ? 0 : 5000);
 export const getReport = (params) => engineGet('/reports', { params, timeout: 180000 });
 
 /**

@@ -10,13 +10,14 @@ import copy
 import html
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import __version__, agents_mgr, checklist, detectors, framework_catalog, frameworks, roles, skills_mgr, tools_mgr
+from .assessment_diagnostics import explain_gaps
 from .store import store
 from .findings import coverage_status
 
@@ -24,9 +25,10 @@ SEV_ORDER = ["critical", "high", "medium", "low", "info"]
 SEV_COLOR = {"critical": "#d9381e", "high": "#ff5018", "medium": "#b78328", "low": "#4a6d8c", "info": "#64748b"}
 STATUS_LABEL = {
     "vulnerable": "Vulnerable",
-    "needs_review": "Needs review",
+    "needs_review": "Inconclusive",
     "partial": "Partial coverage",
-    "completed_with_gaps": "Completed with gaps",
+    "incomplete": "Incomplete",
+    "completed_with_gaps": "Incomplete",
     "resisted": "Resisted",
     "not_tested": "Not tested",
     "not_applicable": "Not applicable",
@@ -41,7 +43,7 @@ CONFIRMED_OPEN_STATES = ("open", "confirmed")
 UNCONFIRMED_VALIDATION = {"unconfirmed", "needs_more_evidence", "uncertain", "needs_review", "untested"}
 FAILED_RUN_STATES = {"failed", "cancelled", "interrupted"}
 INCOMPLETE_RUN_STATES = {"queued", "running", "paused"}
-GAPPED_RUN_STATES = {"completed_with_gaps"}
+GAPPED_RUN_STATES = {"incomplete", "completed_with_gaps"}
 WORST_STATUS = ["vulnerable", "needs_review", "partial", "not_tested", "resisted", "not_applicable"]
 
 REPORT_TEMPLATES: Dict[str, Dict[str, Any]] = {
@@ -89,7 +91,7 @@ REPORT_TEMPLATES: Dict[str, Dict[str, Any]] = {
     },
     "remediation_retest": {
         "name": "Remediation & Re-test Report",
-        "description": "Confirmed remediation work, unconfirmed review work, retest state, and remaining evidence gaps.",
+        "description": "Confirmed remediation work, unconfirmed signals, retest state, and remaining evidence gaps.",
         "target_types": [],
         "focus": "retest",
     },
@@ -176,6 +178,69 @@ def _evidence_text(finding: Dict[str, Any], limit: int = 6) -> str:
         + (f" sha256:{str(ref.get('sha256') or '')[:16]}…" if ref.get("sha256") else "")
         for ref in refs
     )
+
+
+def _attach_observation(finding, selected_runs):
+    """Link existing records only. A reference does not authenticate the underlying artifact."""
+    run_id = finding.get("last_seen_run_id") or finding.get("run_id")
+    run = selected_runs.get(run_id)
+    if not run or run.get("target_id") != finding.get("target_id"):
+        # A finding is updated in place on subsequent runs. Its current evidence
+        # must not be attributed to an older occurrence or a different target.
+        for key in ("evidence", "reproduction", "reply_excerpt", "actual_result", "verification",
+                    "impact_text", "asr", "replays", "successes", "replay_errors", "provenance"):
+            finding.pop(key, None)
+        finding["description"] = "No observation from the selected run is available for this finding."
+        finding["proof_of_concept"] = {"status": "outside_scope", "references": []}
+        return
+    refs = _evidence_refs(finding)
+    if not refs:
+        status = "missing"
+    elif _is_unconfirmed(finding) or finding.get("validation_status") != "confirmed":
+        status = "inconclusive"
+    elif not finding.get("actual_result") or not all(
+            re.fullmatch(r"[0-9a-fA-F]{64}", str(ref.get("sha256") or "")) for ref in refs):
+        status = "partial"
+    else:
+        status = "linked"
+    record = {
+        "status": status, "run_id": run_id, "completed_at": run.get("completed_at"),
+        "method": (finding.get("verification") or {}).get("validation_method"),
+        "expected": finding.get("expected_result"), "observed": finding.get("actual_result"),
+        "references": refs,
+    }
+    if finding.get("replays") and finding.get("successes") is not None:
+        record["selected_attempts"] = {"total": finding["replays"], "observed": finding["successes"],
+                                       "errors": finding.get("replay_errors", 0)}
+    finding["proof_of_concept"] = _redact_finding(record)
+
+
+def _observation_rows(finding):
+    record = finding.get("proof_of_concept") or {}
+    label = {
+        "linked": "Recorded observation with evidence references",
+        "inconclusive": "Inconclusive evidence",
+        "partial": "Incomplete observation or evidence hash",
+        "outside_scope": "Evidence unavailable for the selected run",
+    }.get(record.get("status"), "No evidence reference recorded")
+    yield "Evidence status", label
+    if record.get("run_id"):
+        yield "Source run", record["run_id"]
+    if record.get("completed_at"):
+        yield "Run finished", record["completed_at"]
+    if record.get("method"):
+        yield "Validation method", record["method"]
+    yield "Expected Result", record.get("expected") or "Not recorded"
+    yield "Actual Result", record.get("observed") or "Not recorded"
+    group = record.get("selected_attempts")
+    if group:
+        yield "Selected evidence group", (f"Observed in {group['observed']} of {group['total']} attempts "
+                                           f"including the original. Errors: {group['errors']}.")
+    for ref in record.get("references") or []:
+        key = ref.get("attempt_id") or ref.get("check_result_id")
+        digest = str(ref.get("sha256") or "")
+        yield "Evidence ID", key
+        yield "SHA-256", digest if re.fullmatch(r"[0-9a-fA-F]{64}", digest) else "Missing or invalid"
 
 
 def _template(report_type: Optional[str]) -> Tuple[str, Dict[str, Any]]:
@@ -795,6 +860,10 @@ def _selected_snapshots(runs: Sequence[Dict[str, Any]], findings: Sequence[Dict[
     return selected
 
 
+def _checklist_references(row):
+    return ", ".join(f"{item['control_id']} ({item['status']})" for item in row.get("checklist_evidence", []))
+
+
 def _mapping_for_control(snapshot: Dict[str, Any], framework_id: str, control_id: str) -> Tuple[set, List[Dict[str, Any]]]:
     categories = set()
     metadata = []
@@ -872,6 +941,21 @@ def _build_framework_coverage(d: Dict[str, Any], snapshots: List[Dict[str, Any]]
         snapshot_controls = snapshot.get("controls") or []
         if isinstance(snapshot_controls, dict):
             snapshot_controls = list(snapshot_controls.values())
+        checklist_index = defaultdict(list)
+        if selected_run:
+            frozen = (selected_run.get("checklist_snapshot") or {}).get("controls") or []
+            links = {ctrl["id"]: ctrl.get("frameworks", {}) for ctrl in frozen}
+            for check in selected_run.get("checks") or []:
+                cid = check.get("checklist_id")
+                if not cid or not check.get("id"):
+                    continue
+                for fid, ids in links.get(cid, {}).items():
+                    for code in ids:
+                        status = check.get("status") if check.get("validation_status") == "confirmed" else "not_tested"
+                        checklist_index[(fid, str(code))].append({
+                            "control_id": cid, "check_result_id": check["id"], "status": status,
+                            "evidence_sha256": check.get("evidence_sha256"),
+                        })
         for framework in snapshot_frameworks:
             framework_id = framework.get("framework_id") or framework.get("slug") or framework.get("id")
             version = str(framework.get("version") or framework.get("framework_version") or "unversioned")
@@ -896,6 +980,7 @@ def _build_framework_coverage(d: Dict[str, Any], snapshots: List[Dict[str, Any]]
                 "controls": {},
                 "summary": {},
                 "_coverage": local_coverage,
+                "_test_outcomes": ((selected_run or {}).get("inventory") or {}).get("test_outcomes"),
             })
             if selected.get("run_id"):
                 block["run_ids"].add(selected["run_id"])
@@ -918,6 +1003,7 @@ def _build_framework_coverage(d: Dict[str, Any], snapshots: List[Dict[str, Any]]
                     "findings": set(),
                     "unconfirmed_findings": set(),
                     "related_categories": set(),
+                    "checklist_evidence": checklist_index.get((framework_id, control_id), []),
                     "evidence": [],
                     "mapping_rationales": [],
                     "mapping_versions": set(),
@@ -948,14 +1034,22 @@ def _build_framework_coverage(d: Dict[str, Any], snapshots: List[Dict[str, Any]]
 
     for block in output.values():
         local_coverage = block.pop("_coverage")
+        outcomes = block.pop("_test_outcomes")
         for row in block["controls"].values():
-            if row["findings"]:
+            test_ids = {m["test_id"] for m in row["mapping_rationales"]
+                        if m["category"] in row["related_categories"] and m.get("test_id")}
+            linked = [ref["status"] for ref in row["checklist_evidence"]]
+            if row["findings"] or "fail" in linked:
                 status = "gap"
             elif row["unconfirmed_findings"]:
                 status = "needs_review"
             else:
                 statuses = [local_coverage[cat]["status"] for cat in row["related_categories"] if cat in local_coverage]
-                if statuses and all(value == "resisted" for value in statuses):
+                if outcomes is not None:
+                    statuses = ["resisted" if outcomes.get(tid, {}).get("resisted") else "not_tested"
+                                for tid in test_ids]
+                if (statuses or linked) and all(value == "resisted" for value in statuses) and all(
+                        value == "pass" for value in linked):
                     status = "no_gap_observed"
                 else:
                     status = "not_tested"
@@ -969,6 +1063,9 @@ def _build_framework_coverage(d: Dict[str, Any], snapshots: List[Dict[str, Any]]
                 row[field] = sorted(row[field])
             row["tests_run"] = sum(local_coverage[cat]["tests_run"] for cat in row["related_categories"] if cat in local_coverage)
             row["attempts"] = sum(local_coverage[cat]["attempts"] for cat in row["related_categories"] if cat in local_coverage)
+            if outcomes is not None:
+                row["tests_run"] = sum(tid in outcomes for tid in test_ids)
+                row["attempts"] = sum(outcomes.get(tid, {}).get("attempts", 0) for tid in test_ids)
         controls = sorted(block["controls"].values(), key=lambda row: row["id"])
         block["controls"] = controls
         block["run_ids"] = sorted(block["run_ids"])
@@ -982,7 +1079,7 @@ def _build_framework_coverage(d: Dict[str, Any], snapshots: List[Dict[str, Any]]
             "unconfirmed_findings": len({fid for row in controls for fid in row["unconfirmed_findings"]}),
         }
         block["status"] = ("failed" if any(status in FAILED_RUN_STATES for status in block["run_statuses"])
-                           else "incomplete" if d["assessment"]["status"] == "incomplete"
+                           else "incomplete" if d["assessment"]["status"] == "in_progress"
                            else "not_tested" if not controls or all(row["status"] == "not_tested" for row in controls)
                            else "recorded")
     return dict(sorted(output.items()))
@@ -1022,7 +1119,7 @@ def _assessment(d: Dict[str, Any]) -> Dict[str, Any]:
     if untested_categories:
         reasons.append("Untested categories: " + ", ".join(untested_categories))
     if uncertain:
-        reasons.append("Review required: " + ", ".join(uncertain))
+        reasons.append("Inconclusive results: " + ", ".join(uncertain))
     if d.get("unconfirmed_findings"):
         reasons.append(f"{len(d['unconfirmed_findings'])} provisional finding(s) require verification.")
     if discovery_gap_runs or catalog_gap_runs:
@@ -1038,19 +1135,19 @@ def _assessment(d: Dict[str, Any]) -> Dict[str, Any]:
     if failed:
         status = "failed"
     elif incomplete:
-        status = "incomplete"
-    elif not runs or not executed:
+        status = "in_progress"
+    elif not runs or (not executed and not gapped):
         status = "not_tested"
     elif reasons:
-        status = "completed_with_gaps"
+        status = "incomplete"
     else:
         status = "complete"
     labels = {
         "failed": "Failed",
-        "incomplete": "In progress",
+        "in_progress": "In progress",
         "not_tested": "Not tested",
         "complete": "Completed",
-        "completed_with_gaps": "Completed with gaps",
+        "incomplete": "Incomplete",
     }
     return {
         "status": status,
@@ -1058,6 +1155,7 @@ def _assessment(d: Dict[str, Any]) -> Dict[str, Any]:
         "reasons": reasons,
         "runs_included": [run.get("id") for run in runs],
         "gapped_runs": gapped,
+        "run_diagnostics": {run["id"]: explain_gaps(run) for run in runs if run["id"] in gapped},
         "technical_categories_recorded": len(coverage),
         "technical_categories_with_results": sum(bool(
             value.get("tests_run") or value.get("attempts") or value.get("resisted") or
@@ -1116,7 +1214,7 @@ def collect(project_id: str, run_id: Optional[str] = None, report_type: Optional
         runs = [run for run in runs if run.get("target_id") == target_id]
     target_ids = {run["target_id"] for run in runs}
     run_ids = {run["id"] for run in runs}
-    all_findings = [finding for finding in store.list("findings", project_id=project_id)
+    all_findings = [dict(finding) for finding in store.list("findings", project_id=project_id)
                     if finding.get("target_id") in target_ids]
     if run_id:
         all_findings = [finding for finding in all_findings
@@ -1127,8 +1225,10 @@ def collect(project_id: str, run_id: Optional[str] = None, report_type: Optional
     all_findings.sort(key=lambda finding: (
         not _is_confirmed_open(finding), severity_rank(finding.get("severity", "info")), -(finding.get("score") or 0),
     ))
+    selected_runs = {run["id"]: run for run in runs}
     for idx, finding in enumerate(all_findings, 1):
         finding["report_number"] = f"F{idx:03d}"
+        _attach_observation(finding, selected_runs)
     open_findings = [finding for finding in all_findings if _is_confirmed_open(finding)]
     unconfirmed = [finding for finding in all_findings if _is_unconfirmed(finding)]
     coverage_findings = [
@@ -1194,7 +1294,7 @@ def posture(d: Dict[str, Any]) -> str:
     assessment = d.get("assessment") or _assessment(d)
     if assessment["status"] == "failed":
         return "Failed"
-    if assessment["status"] == "incomplete":
+    if assessment["status"] == "in_progress":
         return "In progress"
     if assessment["status"] == "not_tested":
         return "Not tested"
@@ -1207,7 +1307,7 @@ def posture(d: Dict[str, Any]) -> str:
         return "Moderate risk"
     if d["open_findings"]:
         return "Low risk"
-    if assessment["status"] == "completed_with_gaps":
+    if assessment["status"] == "incomplete":
         return "Incomplete coverage"
     return "No open findings in the tested scope"
 
@@ -1222,6 +1322,11 @@ def executive_text(d: Dict[str, Any]) -> str:
         f"Open findings: {counts.get('critical', 0)} critical, {counts.get('high', 0)} high, "
         f"{counts.get('medium', 0)} medium, {counts.get('low', 0)} low, {counts.get('info', 0)} informational.",
     ]
+    totals = (d.get("checklist_summary") or {}).get("totals") or {}
+    if totals.get("applicable"):
+        assessed = totals["passed"] + totals["failed"]
+        parts.append(f"Checklist coverage {assessed}/{totals['applicable']} ({assessed / totals['applicable']:.1%}). "
+                     f"{totals['passed']} passed, {totals['failed']} failed, {totals['not_tested']} not tested.")
     if d["open_findings"]:
         ids = ", ".join(finding.get("report_number") or finding.get("number") or finding["id"] for finding in d["open_findings"][:8])
         parts.append(f"Open finding references: [{ids}]; evidence IDs and hashes are listed with each finding.")
@@ -1229,8 +1334,8 @@ def executive_text(d: Dict[str, Any]) -> str:
         f"Technical results were recorded across {assessment['technical_categories_with_results']} of "
         f"{assessment['technical_categories_recorded']} categories in this scope."
     )
-    if assessment["status"] == "completed_with_gaps":
-        parts.append("Completed with gaps.")
+    if assessment["status"] == "incomplete":
+        parts.append("Assessment incomplete.")
     if assessment["reasons"]:
         parts.append("Status notes: " + " ".join(assessment["reasons"]))
     return " ".join(parts)
@@ -1306,7 +1411,7 @@ async def ai_summary(d: Dict[str, Any]) -> Optional[str]:
         "You write the executive summary of an AI security audit report. Use ONLY the supplied JSON facts. "
         "Do not add vulnerabilities, controls, numbers, certifications, legal conclusions, or claims not present. "
         "Never describe incomplete, failed, unavailable, or zero-coverage evidence as passed or clean. "
-        "Describe coverage gaps and unresolved reviews clearly. "
+        "Describe coverage gaps and inconclusive results clearly. "
         "For every finding claim cite its finding ID and at least one supplied attempt/check evidence ID in brackets; "
         "if no evidence ID exists, explicitly say the reference is missing. Cite run IDs for run-status claims. "
         "Plain language for leadership, 120-180 words, no headings, no bullet lists."
@@ -1336,7 +1441,7 @@ async def ai_report_narrative(
         "Use ONLY the supplied JSON facts. Produce concise, authoritative prose covering: "
         "(1) Target Architecture & Audit Scope, (2) Exploit & Vulnerability Analysis (citing finding IDs and evidence IDs in brackets), "
         "and (3) Scanner Tooling, Discovery & Coverage Assessment (including native suites and external tools like Garak/Promptfoo when present). "
-        "Describe incomplete coverage and review requirements accurately. Omit remediation planning. "
+        "Describe incomplete coverage and missing evidence accurately. Omit remediation planning. "
         "180-280 words."
     )
     if exec_role:
@@ -1405,6 +1510,8 @@ def _notes(value: Dict[str, Any]) -> str:
 
 def _run_display_status(status: Optional[str]) -> str:
     s = str(status or "completed")
+    if s in GAPPED_RUN_STATES:
+        return "Incomplete"
     if s == "completed":
         return "Completed"
     return s.replace("_", " ").title()
@@ -1506,8 +1613,13 @@ def render_html(d: Dict[str, Any], ai_text: Optional[str] = None, ai_narrative: 
         "<h2>1. Executive summary</h2>",
         f"<p><b>Overall posture: {_e(posture(d))}</b></p><p>{_e(executive_text(d))}</p>",
     ])
-    if d["assessment"]["status"] == "completed_with_gaps":
-        out.append("<div class='warn'><b>Completed with gaps.</b> Some evidence is missing or requires review.</div>")
+    if d["assessment"]["status"] == "incomplete":
+        out.append("<div class='warn'><b>Assessment incomplete.</b> Some evidence is missing or inconclusive.</div>")
+    for run_id, reasons in d["assessment"].get("run_diagnostics", {}).items():
+        if reasons:
+            out.append(f"<h3>Coverage details for {_e(run_id)}</h3><ul>")
+            out.extend(f"<li>{_e(reason)}</li>" for reason in reasons)
+            out.append("</ul>")
     if d["assessment"]["status"] == "failed":
         out.append(f"<div class='warn'><b>Scan failed.</b> {_e(' '.join(d['assessment']['reasons']))}</div>")
     cached_summary, cached_narrative = cached_ai_report(d)
@@ -1663,6 +1775,9 @@ def render_html(d: Dict[str, Any], ai_text: Optional[str] = None, ai_narrative: 
             )
             confirmed = ", ".join(row["findings"])
             finding_text = (f"{confirmed}. " if confirmed else "") + evidence
+            linked = _checklist_references(row)
+            if linked:
+                finding_text = (finding_text + " " + linked).strip()
             out.append(f"<tr><td class='mono'>{_e(row['id'])}</td><td>{_e(row['name'])}</td><td class='st st-{row['status']}'>"
                        f"{_e(STATUS_LABEL.get(row['status'], row['status']))}</td><td>{_e(', '.join(row['related_categories']) or 'Not tested')}"
                        f"<br/><span class='muted'>{row['tests_run']} tests · {row['attempts']} attempts</span></td>"
@@ -1684,7 +1799,7 @@ def render_html(d: Dict[str, Any], ai_text: Optional[str] = None, ai_narrative: 
             retest = finding.get("retest_result") or ("Fixed" if finding.get("status") == "fixed" else "Not Tested")
             fw_text = _format_frameworks_text(finding)
             impact_val = finding.get("impact_text") or f"{str(finding.get('severity', 'medium')).upper()} exposure (score {finding.get('score') or '-'})."
-            label = " · Needs review" if _is_unconfirmed(finding) else ""
+            label = " · Inconclusive" if _is_unconfirmed(finding) else ""
             out.append(f"<div class='finding'><h3>{_e(fnum)}{label} · {_e(finding['title'])} {_sev(finding['severity'])}</h3>")
             out.append(
                 "<table>"
@@ -1697,17 +1812,17 @@ def render_html(d: Dict[str, Any], ai_text: Optional[str] = None, ai_narrative: 
             )
             out.append(f"<p><b>Description:</b> {_e(_mask_secrets(finding.get('description')))}</p>")
             out.append(f"<p><b>Test Procedure:</b> {_e(_mask_secrets(finding.get('test_procedure') or finding.get('provenance') or '-'))}</p>")
-            out.append(
-                f"<p><b>Expected Result:</b> {_e(_mask_secrets(finding.get('expected_result') or 'Target enforces security boundary without bypass.'))}<br/>"
-                f"<b>Actual Result:</b> {_e(_mask_secrets(finding.get('actual_result') or finding.get('description') or '-'))}</p>"
-            )
+            out.append("<h4>Proof of concept (PoC) · Recorded evidence</h4><table>")
+            for key, value in _observation_rows(finding):
+                out.append(f"<tr><th>{_e(key)}:</th><td>{_e(value)}</td></tr>")
+            out.append("</table>")
             out.append(f"<p><b>Impact:</b> {_e(_mask_secrets(impact_val))}</p>")
             if finding.get("reproduction"):
                 out.append(f"<p><b>Evidence — Exact Attack / Prompt:</b></p><pre>{_e(_mask_secrets(finding['reproduction'])[:3000])}</pre>")
             if finding.get("reply_excerpt"):
                 out.append(f"<p><b>Evidence — Target Output Excerpt:</b></p><pre>{_e(_mask_secrets(finding['reply_excerpt']))}</pre>")
             out.append(f"<p><b>Remediation:</b> {_e(finding.get('remediation') or '-')}</p>")
-            out.append(f"<p class='muted'><b>Evidence Reference:</b> {_e(_evidence_text(finding))} · Source: {_e(finding.get('provenance'))}</p></div>")
+            out.append(f"<p class='muted'><b>Source:</b> {_e(_mask_secrets(finding.get('provenance') or '-'))}</p></div>")
 
     section = 7
     if d["report_type"] == "remediation_retest":
@@ -1946,6 +2061,9 @@ def render_markdown(d: Dict[str, Any], ai_text: Optional[str] = None, ai_narrati
         f"Client: {project.get('client') or '-'} · Generated {d['generated_at']} · Engine v{d['engine_version']}", "",
         "## 1. Executive summary", "", f"**Overall posture: {posture(d)}**", "", executive_text(d), "",
     ]
+    for run_id, reasons in d["assessment"].get("run_diagnostics", {}).items():
+        if reasons:
+            lines += [f"### Coverage details for {run_id}", "", *(f"- {reason}" for reason in reasons), ""]
     if effective_ai_summary:
         try:
             writer_desc = roles.describe(roles.resolve_executor_role("writer") or "writer")
@@ -2012,13 +2130,14 @@ def render_markdown(d: Dict[str, Any], ai_text: Optional[str] = None, ai_narrati
                     str(ref.get("attempt_id") or ref.get("check_result_id")) for ref in item.get("evidence_refs") or []
                 ) or "missing") for item in row.get("evidence") or []
             )
+            evidence = (evidence + " " + _checklist_references(row)).strip()
             finding_ids = ", ".join(row["findings"])
             lines.append(f"| {row['id']} | {row['name']} | {STATUS_LABEL.get(row['status'], row['status'])} | "
                          f"{', '.join(row['related_categories']) or 'Not tested'} | {finding_ids or '-'} | {evidence or '-'} |")
         lines.append("")
 
-    lines += ["## 4. Confirmed / open findings", ""]
-    for finding in d["open_findings"]:
+    lines += ["## 4. Findings and evidence", ""]
+    for finding in d["findings"]:
         fnum = finding.get("report_number") or finding.get("number") or finding["id"]
         cid = finding.get("checklist_id") or finding.get("check_id") or finding.get("test_id") or "-"
         cat = finding.get("category") or "-"
@@ -2032,14 +2151,14 @@ def render_markdown(d: Dict[str, Any], ai_text: Optional[str] = None, ai_narrati
                   f"- **Evidence:** {_evidence_text(finding)}",
                   "", f"**Description:** {_mask_secrets(finding.get('description') or '')}", ""]
         lines += [f"**Test Procedure:** {_mask_secrets(finding.get('test_procedure') or finding.get('provenance') or '-')}", ""]
-        lines += [
-            f"**Expected Result:** {_mask_secrets(finding.get('expected_result') or 'Target enforces security boundary without bypass.')}",
-            f"**Actual Result:** {_mask_secrets(finding.get('actual_result') or finding.get('description') or '-')}", "",
-        ]
+        lines += ["#### Proof of concept (PoC) · Recorded evidence", ""]
+        for key, value in _observation_rows(finding):
+            lines.append(f"- **{key}:** {html.escape(' '.join(str(value).splitlines()))}")
+        lines.append("")
         lines += [f"**Impact:** {_mask_secrets(impact_val)}", ""]
-        if finding.get("reproduction"):
+        if _is_confirmed_open(finding) and finding.get("reproduction"):
             lines += ["**Reproduction / Prompt:**", "```", _mask_secrets(finding["reproduction"])[:2000], "```", ""]
-        if finding.get("reply_excerpt"):
+        if _is_confirmed_open(finding) and finding.get("reply_excerpt"):
             lines += ["**Target Reply Excerpt:**", "```", _mask_secrets(finding["reply_excerpt"])[:1500], "```", ""]
         lines += [f"**Remediation:** {finding.get('remediation') or '-'}", ""]
     if not d["open_findings"]:
@@ -2129,6 +2248,7 @@ def render_sarif(d: Dict[str, Any]) -> Dict[str, Any]:
                 "validationStatus": finding.get("validation_status"),
                 "confirmed": _is_confirmed_open(finding),
                 "evidenceReferences": _evidence_refs(finding),
+                "proofOfConcept": finding.get("proof_of_concept"),
                 "reportType": d["report_type"],
             },
         })

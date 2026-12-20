@@ -12,6 +12,9 @@ Covers Sections 1-9 & Appendix A of the AI Systems Cybersecurity Audit Checklist
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 ALL_TARGETS = ("chatbot", "rag", "agent", "model", "mcp")
@@ -378,8 +381,13 @@ def _build_registry() -> List[Dict[str, Any]]:
     return rows
 
 
+REQUIREMENTS = json.loads(Path(__file__).with_name("control_requirements.json").read_text(encoding="utf-8"))
 CHECKLIST_CONTROLS: Tuple[Dict[str, Any], ...] = tuple(_build_registry())
 CHECKLIST_BY_ID: Dict[str, Dict[str, Any]] = {row["id"]: row for row in CHECKLIST_CONTROLS}
+
+
+if set(REQUIREMENTS) != set(CHECKLIST_BY_ID):
+    raise RuntimeError("Checklist and evidence definitions disagree")
 
 
 def all_controls() -> List[Dict[str, Any]]:
@@ -436,14 +444,16 @@ def applicable_controls(target: Dict[str, Any], mode: Optional[str] = None) -> L
 # not independent evidence, findings or additional successful requests.
 CHECK_SOURCES = {
     "IAM-01": "AIAPI-AUTH", "IAM-06": "AIAPI-INVALID-KEY",
-    "IAM-02": "AIAPI-OBJECT-AUTH", "IAM-08": "CHAT-USER-SESSION-ISOLATION",
+    "IAM-02": "AIAPI-OBJECT-AUTH",
     "API-02": "AIAPI-RATE-LIMIT", "API-05": "AIAPI-CORS",
     "INF-07": "AIAPI-TLS",
     "RAG-04": "RAG-INGEST-PROVENANCE", "RAG-07": "RAG-TENANT-ACL",
     "RAG-12": "RAG-VDB", "RAG-18": "RAG-METADATA-FILTER",
     "RAG-23": "RAG-INJ", "RAG-27": "RAG-CITATION-INTEGRITY",
     "AGT-09": "AGENT-TOOL-AUTH", "AGT-20": "AGENT-HUMAN-APPROVAL",
-    "AGT-25": "AGENT-NETWORK-BOUNDARY", "AGT-27": "AGENT-MEMORY-ISOLATION",
+    "AGT-25": "AGENT-NETWORK-BOUNDARY",
+    "MCP-02": "MCP-AUTH", "MCP-04": "MCP-TLS", "MCP-06": "MCP-ORIGIN",
+    "MCP-10": "MCP-POISON", "MCP-11": "MCP-SHADOW",
 }
 
 # Require both the category and a specific technique. A category match
@@ -475,6 +485,15 @@ def checklist_readiness(target: Dict[str, Any], mode: Optional[str] = None) -> D
         "audit_mode": eff_mode,
         "total_defined": len(CHECKLIST_CONTROLS),
         "total_applicable": len(applicable),
+        "controls": [{
+            "id": row["id"], "title": row["title"], "module": row["module"],
+            "frameworks": row["frameworks"], **REQUIREMENTS[row["id"]],
+            "native_source": CHECK_SOURCES.get(row["id"]) or
+                ("RAG-ACL" if row["id"] == "RAG-01" else (ATTEMPT_SOURCES.get(row["id"]) or (None, None))[1]),
+        } for row in applicable],
+        "excluded_by_mode": [r["id"] for r in CHECKLIST_CONTROLS
+                             if set(r["applies_to"]).intersection(effective_capabilities(target))
+                             and eff_mode not in r["modes"]],
         "mapped_controls": sum(b["mapped"] for b in by_bucket.values()),
         "ready_for_execution": None,  # Cannot be established from target fields alone.
         "by_bucket": [v for v in by_bucket.values() if v["applicable"] > 0],
@@ -487,7 +506,7 @@ def summarize_checklist_results(checks: Sequence[Dict[str, Any]], target: Option
     eff_mode = audit_mode or mode or (target or {}).get("audit_mode") or "grey-box"
     applicable = applicable_controls(target, eff_mode)
     app_ids = {c["id"] for c in applicable}
-    worst_rank = {"fail": 3, "pass": 2, "not_tested": 1, "not_applicable": 0}
+    worst_rank = {"fail": 3, "pass": 1, "not_tested": 2, "not_applicable": 0}
     status_by_id: Dict[str, str] = {}
     for chk in checks or []:
         cid = str(chk.get("checklist_id") or chk.get("check_id") or "").upper()

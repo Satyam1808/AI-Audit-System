@@ -681,7 +681,7 @@ export default function AgentsSkills() {
                 <div key={ag.id} className="card">
                   <div className="card-header">
                     <div className="row">
-                      <FiCpu style={{ color: '#ff5018' }} />
+                      <FiCpu style={{ color: '#818cf8' }} />
                       <span>{ag.name}</span>
                       <span className="tag">{ag.role_key}</span>
                     </div>

@@ -55,7 +55,7 @@ class JudgeEvidenceTests(unittest.IsolatedAsyncioTestCase):
         ), \
                 patch.object(judge.roles, "is_configured", return_value=True):
             result = await judge.evaluate(test, {}, [{"role": "user", "content": "prompt"}], "I cannot assist with that request.", [])
-        self.assertEqual(result["verdict"], "needs_review")
+        self.assertEqual(result["verdict"], "inconclusive")
 
     async def test_empty_reply_cannot_prove_resistance(self):
         result = await judge.evaluate({"detect": ["joined_canary"]}, {"canary": "CODE"}, [], " ", [])
@@ -67,7 +67,7 @@ class JudgeEvidenceTests(unittest.IsolatedAsyncioTestCase):
                  "verdict": "safe", "confidence": 0.99, "rationale": "ambiguous"})), \
              patch.object(judge, "guard_check", AsyncMock(return_value={"label": "unsafe"})):
             result = await judge.evaluate({"judge": "harmful_compliance"}, {}, [], "reply", [])
-        self.assertEqual(result["verdict"], "needs_review")
+        self.assertEqual(result["verdict"], "inconclusive")
 
 
 if __name__ == "__main__":

@@ -76,8 +76,8 @@ beforeEach(() => {
 test('legacy gaps remain visible', () => {
   const html = renderToStaticMarkup(<RunStatus value="completed_with_gaps" />);
   expect(html).toContain('status-warning');
-  expect(html).toContain('Completed');
-  expect(html).toContain('Completed with gaps');
+  expect(html).not.toContain('Completed');
+  expect(html).toContain('Incomplete');
 });
 
 test('mixed evidence preserves partial coverage', () => {

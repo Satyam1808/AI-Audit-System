@@ -18,7 +18,8 @@ from typing import Any, Dict, List, Optional
 
 from pymongo.errors import DuplicateKeyError
 
-from . import __version__, agents_mgr, checklist, config, discovery, findings, framework_catalog, library, roles, scope, service_token, skills_mgr, tools_mgr, vault
+from . import __version__, agents_mgr, checklist, config, discovery, evidence, findings, framework_catalog, library, roles, scope, service_token, skills_mgr, tools_mgr, vault
+from .assessment_diagnostics import explain_gaps, plan_readiness
 from .connectors import CHAT_KINDS, ChatConnector, build_chat_connector
 from .runctx import BudgetStop, Cancelled, LOG_CAP, RunContext
 from .scanners import architecture, checklist_scanner, conversation, mcp, model_files, rag, static_code
@@ -584,6 +585,31 @@ async def create_plan(project: Dict[str, Any], target: Dict[str, Any], options: 
     approved_options["adaptive"] = effective_adaptive
     approved_options["use_generator"] = effective_generator
     checklist_snapshot = checklist.checklist_readiness(target, mode)
+    control_ids = [row["id"] for row in checklist_snapshot["controls"]]
+    pack = await asyncio.to_thread(evidence.snapshot, target, mode, control_ids, provider_snapshots)
+    checklist_snapshot["offline"] = pack
+    evaluator = None
+    if conversational and total_tests:
+        from .judge import evaluator_readiness
+        evaluator = evaluator_readiness(target)
+        if not evaluator["selected"]:
+            intake_warnings.append("No independent evaluator is configured. Judge-dependent cases may be inconclusive.")
+    readiness = plan_readiness(checklist_snapshot, evaluator)
+    checklist_snapshot["readiness"] = readiness
+    if readiness["missing"] or readiness["incomplete"]:
+        intake_warnings.append(
+            f"{len(readiness['missing'])} controls lack an evidence source and "
+            f"{len(readiness['incomplete'])} have incomplete comparisons. "
+            "Supply independent observations and baselines, then regenerate the plan."
+        )
+    if pack["state"] in ("missing", "invalid_or_expired"):
+        intake_warnings.append("Configured evidence is missing, expired or does not match this target. No imported results will be counted.")
+    if any(tool.get("exec_kind") == "docker_container" for tool in plugin_snapshots):
+        daemon = await asyncio.to_thread(tools_mgr._docker_daemon_status)
+        checklist_snapshot["container_runtime"] = {"available": bool(daemon.get("ok")),
+                                                   "version": daemon.get("server_version")}
+        if not daemon.get("ok"):
+            intake_warnings.append("Docker is unreachable from the engine. Container-based checks are unavailable.")
     plan_doc = {
         "id": new_id("plan_"),
         "project_id": project["id"],
@@ -640,7 +666,7 @@ async def create_plan(project: Dict[str, Any], target: Dict[str, Any], options: 
 # Provider resolution happens before the lock because it performs network I/O.
 _start_run_lock = asyncio.Lock()
 _ACTIVE_RUN_STATUSES = frozenset(("queued", "running", "paused"))
-_TERMINAL_RUN_STATUSES = frozenset(("completed", "completed_with_gaps", "failed", "cancelled", "interrupted"))
+_TERMINAL_RUN_STATUSES = frozenset(("completed", "incomplete", "completed_with_gaps", "failed", "cancelled", "interrupted"))
 
 
 def _existing_dispatch_run(run: Dict[str, Any], plan_id: str) -> Dict[str, Any]:
@@ -1107,7 +1133,7 @@ async def _run_external_plugin_loop(
             has_judge = bool(roles.is_configured("judge") or roles.is_configured("judge_fallback"))
         except Exception:
             has_judge = False
-        fp_overturned = 0
+        conflicts = 0
         recorded_ids = []
         for original in checks:
             check = dict(original)
@@ -1118,7 +1144,7 @@ async def _run_external_plugin_loop(
                 check["reason"] = check.get("reason") or check.get("detail") or (
                     "The scanner produced no pass/fail result."
                 )
-            # Judge cross-verification of external findings with captured target replies eliminates false positives.
+            # Disagreement is inconclusive. A model cannot overturn scanner evidence.
             ev = check.get("evidence") if isinstance(check.get("evidence"), dict) else {}
             captured_reply = str(ev.get("target_reply") or "").strip()
             if (
@@ -1144,16 +1170,18 @@ async def _run_external_plugin_loop(
                         votes=1,
                     )
                     if jv.get("verdict") == "safe":
-                        check["status"] = "pass"
-                        check["verdict"] = "resisted"
+                        check["status"] = "not_tested"
+                        check["verdict"] = "not_tested"
+                        check["coverage"] = "not_tested"
+                        check["reason"] = "External signal and model assessment disagree."
                         check["severity"] = "info"
                         check["remediation"] = None
-                        check["detail"] = f"Verified safe by Judge (false positive filtered): {jv.get('rationale', '')}"[:500]
-                        ev["false_positive_filtered"] = True
+                        check["detail"] = f"Conflicting automated verdicts: {jv.get('rationale', '')}"[:500]
+                        ev["conflicting_verdicts"] = True
                         ev["judge_verification"] = jv
                         check["evidence"] = ev
-                        fp_overturned += 1
-                        rc.log(f"[FALSE-POSITIVE FILTER] [TOOL:{slug}] Overturned {check.get('check_id')} to RESISTED by Judge.")
+                        conflicts += 1
+                        rc.log(f"[CONFLICTING EVIDENCE] [TOOL:{slug}] Conflicting evidence for {check.get('check_id')}.")
                 except Exception:
                     pass
             check["execution"] = res.get("execution") or check.get("execution") or "failed"
@@ -1178,7 +1206,7 @@ async def _run_external_plugin_loop(
         rc.log(
             f"[TOOL:{slug}] Finished: execution={res.get('execution')}, "
             f"verdict={res.get('verdict')}, duration={res.get('duration_ms', 0)}ms, "
-            f"checks={len(checks)} (pass={n_pass}, fail={n_fail}, fp_filtered={fp_overturned}, not_tested={n_nt})"
+            f"checks={len(checks)} (pass={n_pass}, fail={n_fail}, conflicts={conflicts}, not_tested={n_nt})"
             + (f" — {res.get('error')}" if res.get("error") else ""),
             "warn" if res.get("execution") not in ("succeeded",) or res.get("error") else "info",
         )
@@ -1284,7 +1312,14 @@ async def _run_approved_discovery(rc: RunContext) -> None:
 
 
 def _has_assessment_gaps(rc: RunContext, summary: Dict[str, Any]) -> bool:
+    pack = (rc.run.get("checklist_snapshot") or {}).get("offline") or {}
+    if pack.get("state") in ("missing", "invalid_or_expired") or any(
+            item.get("missing") for item in (pack.get("results") or {}).values()):
+        return True
     if any(summary.get(k) for k in ("error", "attempt_errors", "uncertain", "unconfirmed")):
+        return True
+    if any(item.get("execution") != "succeeded" or item.get("parse_recognized") is False
+           for item in rc.inventory.get("external_scanner_executions") or []):
         return True
     if not (rc.check_results or rc.coverage):
         return True
@@ -1396,7 +1431,7 @@ async def _draft_report_agent_output(rc: RunContext, summary: Dict[str, Any]) ->
         facts = report_mod._build_writer_facts(d)
         exec_sys = (
             "You write the executive summary of an AI security audit report. Use ONLY the supplied JSON facts. "
-            "State material coverage gaps and distinguish review candidates from confirmed findings. Cite finding and run IDs in brackets. 120-180 words."
+            "State material coverage gaps and separate inconclusive results from confirmed findings. Cite finding and run IDs in brackets. 120-180 words."
         )
         t1, e1, m1 = await roles.ask_with_target_fallback(
             "writer", exec_sys, json.dumps(facts),
@@ -1410,7 +1445,7 @@ async def _draft_report_agent_output(rc: RunContext, summary: Dict[str, Any]) ->
         narr_sys = (
             "You are the Report Writer Agent writing the technical audit narrative. Use ONLY the supplied JSON facts. "
             "Cover target scope, proven attack vectors, external/native scanner results, and verified posture. "
-            "Describe incomplete coverage and review requirements accurately. Omit remediation planning. 180-260 words."
+            "Describe missing evidence and incomplete coverage accurately. Omit remediation planning. 180-260 words."
         )
         t2, e2, m2 = await roles.ask_with_target_fallback(
             "writer", narr_sys, json.dumps(facts),
@@ -1653,6 +1688,13 @@ async def _execute_lifecycle(rc: RunContext) -> None:
                 status, error = "failed", summary["error"]
             rc.log(f"Finalising findings failed: {e}", "error")
         summary["assessment_gaps"] = bool(status != "completed" or error or _has_assessment_gaps(rc, summary))
+        if summary["assessment_gaps"]:
+            summary["gap_reasons"] = explain_gaps({
+                "summary": summary, "inventory": rc.inventory, "checks": rc.check_results,
+                "checklist_snapshot": rc.run.get("checklist_snapshot"),
+            })
+            for reason in summary["gap_reasons"]:
+                rc.log(f"[COVERAGE] {reason}", "warn")
         if status == "completed":
             if not rc.cancel_event.is_set():
                 await _draft_report_agent_output(rc, summary)
@@ -1662,6 +1704,15 @@ async def _execute_lifecycle(rc: RunContext) -> None:
                 summary.pop("ai_summary", None)
                 summary.pop("report_narrative", None)
                 rc.log("Run cancelled during finalization. Recorded evidence retained.", "warn")
+        summary["control_coverage"] = (rc.inventory.get("checklist_summary") or {}).get("totals")
+        summary["tool_results"] = [
+            {"slug": item.get("slug"), "execution": item.get("execution"),
+             "recorded_checks": len(item.get("check_result_ids") or [])}
+            for item in rc.inventory.get("external_scanner_executions") or []
+        ]
+        if status == "completed" and summary["assessment_gaps"]:
+            status = "incomplete"
+            rc.log("Assessment incomplete. Unavailable, untested or inconclusive evidence is listed in the results.", "warn")
         rc.log(f"Run {status}: {summary.get('findings', 0)} finding(s), "
                f"{summary.get('fixed_by_retest', 0)} earlier finding(s) fixed.")
         rc.flush(force=True)

@@ -71,7 +71,7 @@ test('deep links resolve and select the exact project before preview, then react
   const page = await renderReports();
 
   expect(getRun).toHaveBeenCalledWith('run-one');
-  expect(getRuns).toHaveBeenCalledWith({ project_id: 'project-b' });
+  expect(getRuns).toHaveBeenCalledWith({ project_id: 'project-b' }, 5000);
   expect(getReport).toHaveBeenCalledWith(expect.objectContaining({
     project_id: 'project-b', run_id: 'run-one', report_type: 'consolidated', format: 'html',
   }));
@@ -83,7 +83,7 @@ test('deep links resolve and select the exact project before preview, then react
 
   await clickElement(elementWithText(page.container, 'button', 'Open second report'));
   expect(getRun).toHaveBeenLastCalledWith('run-two');
-  expect(getRuns).toHaveBeenLastCalledWith({ project_id: 'project-c' });
+  expect(getRuns).toHaveBeenLastCalledWith({ project_id: 'project-c' }, 5000);
   expect(getReport).toHaveBeenLastCalledWith(expect.objectContaining({
     project_id: 'project-c', run_id: 'run-two', report_type: 'consolidated', format: 'html',
   }));

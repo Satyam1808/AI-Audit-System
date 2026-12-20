@@ -1,7 +1,10 @@
-# AI Systems Audit Platform (v3.1)
+# AI Systems Audit Platform (v3.2)
 
 Create targets for chatbots, RAG applications, agents, models, hosted MCP servers and hybrid applications.
-API and vector store checks use component information and fixtures. A completed run can still have coverage gaps.
+API and vector store checks use component information and fixtures. Runs with missing evidence finish as **Incomplete**.
+
+See the [3.2 automated assessment guide](docs/AUTOMATED-ASSESSMENT.md) for evidence inputs, framework selection,
+runtime diagnostics and report caching. Create new plans after upgrading.
 
 See the [workflow review and input guide](docs/AUDIT-WORKFLOW-REVIEW.md) for the architecture, examples,
 evidence rules, known limitations and upgrade steps. Review saved targets and generate fresh plans after upgrading.
@@ -40,13 +43,13 @@ or service startup. Current verification evidence and its limits are recorded in
 2. Choose the target type and access mode. Enter only the endpoints and evidence available for this assessment.
 3. Test the connection and inspect the response. Verify any required fixture, secondary account or cleanup separately.
 4. In Scans, generate a plan and review the destinations, modules, limits and tests before approval.
-5. Inspect failed requests, untested controls and inconclusive attempts. Record human decisions with supporting evidence.
+5. Inspect failed requests, untested controls and inconclusive attempts. Supply missing evidence and generate a fresh plan.
 6. Read the coverage and limitations alongside the findings. Export reports only after checking the evidence and redactions.
 
 ## Interpreting results
 
 The engine runs selected conversation tests, component checks and applicable artifact inspections.
-Optional decision models can help triage uncertain responses. A model-only finding requires confirmation.
+Optional decision models can evaluate responses. Model-only signals remain provisional.
 A checklist entry may reference a recorded result. Such references do not count as independent findings.
 Applicable controls without adequate evidence remain untested. The checklist contains 223 control definitions.
 

@@ -57,7 +57,8 @@ VALIDATE_EVIDENCE = "validate_evidence"
 RISK_COMPLIANCE = "deterministic_risk_compliance"
 GROUNDED_REPORT = "grounded_report"
 COMPLETE = "complete"
-COMPLETED_WITH_GAPS = "completed_with_gaps"
+INCOMPLETE = "incomplete"
+COMPLETED_WITH_GAPS = INCOMPLETE  # Compatibility alias for earlier graph callers.
 FAILED = "failed"
 CANCELLED = "cancelled"
 
@@ -1354,7 +1355,7 @@ class WorkflowEngine:
                 raise WorkflowError("ungrounded_report", "The report references unknown finding hashes.")
             report = callback_output
         has_gaps = bool(context.run.get("gaps"))
-        completion_status = COMPLETED_WITH_GAPS if has_gaps else COMPLETE
+        completion_status = INCOMPLETE if has_gaps else COMPLETE
         report = dict(report)
         report["status"] = completion_status
         report["gaps"] = copy.deepcopy(context.run.get("gaps") or [])
@@ -1368,7 +1369,7 @@ __all__ = [
     "WORKFLOW_NAME", "WORKFLOW_VERSION", "WORKFLOW_NODES", "NODE_TRANSITIONS", "TERMINAL_NODES",
     "AUTHENTICATE", "LOAD_SCOPE", "POLICY_GATE", "DISCOVERY", "SPECIALIST_PLANNING", "NORMALIZE_PLAN",
     "PLAN_POLICY", "AWAITING_APPROVAL", "LEASE_JOBS", "EXECUTE_SCANNERS", "NORMALIZE_RESULTS",
-    "VALIDATE_EVIDENCE", "RISK_COMPLIANCE", "GROUNDED_REPORT", "COMPLETE", "COMPLETED_WITH_GAPS",
+    "VALIDATE_EVIDENCE", "RISK_COMPLIANCE", "GROUNDED_REPORT", "COMPLETE", "INCOMPLETE", "COMPLETED_WITH_GAPS",
     "FAILED", "CANCELLED", "ApprovalRequired", "Callback", "NodeContext", "NodeResult",
     "SPECIALIST_REGISTRY", "SpecialistSpec", "WorkflowCallbacks", "WorkflowConcurrencyError",
     "WorkflowEngine", "WorkflowError", "build_approval_hash", "canonical_json", "plan_fingerprint",

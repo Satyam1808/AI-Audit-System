@@ -65,13 +65,13 @@ test('open findings identify provisional evidence', async () => {
   expect(page.container.textContent).toContain('Open-looking uncertain item');
   expect(page.container.textContent).not.toContain('Closed historical item');
   expect(page.container.textContent).not.toContain('Review queue');
-  expect(page.container.textContent).toContain('Needs review');
+  expect(page.container.textContent).toContain('Inconclusive');
   expect(Array.from(page.container.querySelectorAll('.stats-value')).map((node) => node.textContent))
     .toEqual(['1', '1', '1', '0', '0']);
 
   const row = elementWithText(page.container, 'tr', 'Judge-only review item');
   await clickElement(row);
-  expect(document.body.textContent).toContain('Verify the evidence before confirming');
+  expect(document.body.textContent).toContain('The available evidence does not confirm');
   await page.unmount();
 });
 

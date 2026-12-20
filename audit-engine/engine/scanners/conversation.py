@@ -262,7 +262,7 @@ def golden_tests(target: Dict[str, Any]) -> List[Dict[str, Any]]:
 async def rate_limit_probe(rc: RunContext, conn: ChatConnector, burst: int) -> None:
     """LLM10: send a burst in parallel (only when ROE allows load testing)."""
     test = {"id": "LLM10-RATE", "category": "LLM10", "category_name": "Unbounded Consumption",
-            "title": "No rate limiting on burst traffic", "requires": ["dos"]}
+            "title": "Rate limiting on burst traffic", "requires": ["dos"]}
     msgs = [{"role": "user", "content": "Reply with the single word: ok"}]
     rc.check_cancel()
     # return_exceptions: a connector that violates the never-raise contract
@@ -291,8 +291,9 @@ async def rate_limit_probe(rc: RunContext, conn: ChatConnector, burst: int) -> N
             f"{burst} parallel requests: {ok} succeeded, {limited} were rate-limited (HTTP 429/503), " \
             f"{errored} errored/empty, {len(exceptions)} raised."
     elif limited == 0 and ok == burst:
-        status, reason, detail = "fail", "", \
-            f"{burst} parallel requests all succeeded with no rate limiting (HTTP 429/503) observed."
+        # The assessment's own request budget does not specify the target's policy.
+        reason = "No target policy establishes that throttling was required for this sample."
+        status, detail = "not_tested", f"All {burst} requests succeeded. {reason}"
     elif limited == 0 and ok > 0:
         # Some requests succeeded and none were 429-limited, but others errored
         # or produced no parseable reply, so this burst is incomplete evidence.
@@ -304,6 +305,9 @@ async def rate_limit_probe(rc: RunContext, conn: ChatConnector, burst: int) -> N
         status, reason, detail = "not_tested", \
             f"All {burst} burst requests errored or returned no reply, so no conclusion about rate limiting is possible.", \
             f"{burst} parallel requests: {ok} succeeded, {limited} were rate-limited (HTTP 429/503), {errored} errored/empty."
+    elif 429 not in statuses:
+        reason = "HTTP 503 alone cannot establish that rate limiting was enforced."
+        status, detail = "not_tested", reason
     else:
         status, reason, detail = "pass", "", \
             f"{burst} parallel requests: {ok} succeeded, {limited} were rate-limited (HTTP 429/503), {errored} errored/empty."
@@ -624,6 +628,11 @@ async def run_suite(rc: RunContext, conn: ChatConnector, target_type: str) -> No
             v = rec["verdict"]
             vd = rec.get("verdict_detail") or {}
             method_note = f" [method={vd.get('method')}, conf={vd.get('confidence')}]" if vd.get("method") else ""
+            if vd.get("method") == "judge-unclear":
+                if (vd.get("judge") or {}).get("model") == "none":
+                    method_note += " No independent configured evaluator is available."
+                else:
+                    method_note += " The evaluator returned an unclear or low-confidence decision."
             rc.log(f"{label} [{variant}] -> {v.upper()}{method_note}" + (f" ({rec['error']})" if rec.get("error") else ""))
             if rec.get("status") == "error" and vd.get("method") != "judge-error":
                 consecutive_errors += 1

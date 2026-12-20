@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { CheckStatus, RunStatus, Verdict } from '../components/audit/common';
 import ScanFormPage, {
-  buildPlanPayload, ImmutablePlanPreview, partitionPlanScanners, scannerGroupsForTarget,
+  buildPlanPayload, evidenceTemplate, ImmutablePlanPreview, partitionPlanScanners, scannerGroupsForTarget,
 } from './ScanFormPage';
 import {
   approvePlan, createPlan, getFrameworkCatalog, getLibrary, getProjects, getTargets, getTools,
@@ -102,6 +102,30 @@ describe('immutable plan creation', () => {
 });
 
 describe('backend-generated immutable plan preview', () => {
+  test('identifies unavailable evaluator roles and exports blank templates for unresolved sources only', () => {
+    const matrix = {
+      total_applicable: 4, offline: { state: 'loaded', binding: 'a'.repeat(64), results: {} },
+      controls: ['A', 'B', 'C', 'D'].map(id => ({ id, method: 'configuration', evidence: 'Settings' })),
+      readiness: {
+        missing: ['A'], incomplete: ['C'], imported: ['B'], native_candidates: ['D'], possible_count: 2,
+        evaluator: { selected: null, candidates: { judge: 'same_as_target', judge_fallback: 'not_configured' } },
+      },
+    };
+    const output = renderToStaticMarkup(<ImmutablePlanPreview plan={{ checklist_snapshot: matrix }} />);
+    expect(output).toContain('Full checklist coverage unavailable.');
+    expect(output).toContain('Judge uses the target model.');
+    expect(output).toContain('Fallback judge is unavailable.');
+    expect(output).toContain('Download baseline template');
+    const baseline = evidenceTemplate(matrix, 'baseline');
+    expect(baseline.controls).toEqual({ A: {}, C: {} });
+    expect(baseline.valid_until).toBe('');
+    expect(baseline.binding).toEqual(matrix.offline.binding);
+    const observations = evidenceTemplate(matrix, 'observations');
+    expect(observations.observed_at).toBe('');
+    expect(observations.controls).toEqual(baseline.controls);
+    expect(observations.requirements.C.evidence).toBe('Settings');
+  });
+
   const plan = {
     id: 'plan-backend',
     plan_sha256: 'a'.repeat(64),
@@ -266,8 +290,8 @@ describe('current immutable plan approval', () => {
 test('run, check, and verdict statuses have explicit gap and not-tested labels', () => {
   const gap = renderToStaticMarkup(<RunStatus value="completed_with_gaps" />);
   expect(gap).toContain('status-warning');
-  expect(gap).toContain('Completed');
-  expect(gap).toContain('Completed with gaps');
+  expect(gap).not.toContain('Completed');
+  expect(gap).toContain('Incomplete');
 
   const verdict = renderToStaticMarkup(<Verdict value="not_tested" />);
   expect(verdict).toContain('Not tested');

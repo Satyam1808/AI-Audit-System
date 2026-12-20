@@ -1,39 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { getAttempt, reviewAttempt } from '../../services/api';
-import { Drawer, Transcript, Verdict, fmtTime, Select } from './common';
+import { getAttempt } from '../../services/api';
+import { Drawer, Transcript, Verdict, fmtTime } from './common';
 
-export default function AttemptDrawer({ attemptId, onClose, onReviewed }) {
+export default function AttemptDrawer({ attemptId, onClose }) {
   const [a, setA] = useState(null);
 
-  const [verdict, setVerdict] = useState('');
-  const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
   useEffect(() => {
     let active = true;
     setA(null);
     getAttempt(attemptId).then((result) => {
       if (!active) return;
       setA(result);
-      setNote(result.review?.note || '');
-      setVerdict(result.review?.verdict || 'needs_review');
     }).catch((e) => toast.error(e.message));
     return () => { active = false; };
   }, [attemptId]);
-
-  const saveReview = async () => {
-    setSaving(true);
-    try {
-      const result = await reviewAttempt(attemptId, { verdict, note: note.trim() });
-      setA((current) => ({ ...current, review: result.review }));
-      onReviewed(result);
-      toast.success('Review saved');
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setSaving(false);
-    }
-  };
 
   if (!a) return <Drawer title="Loading…" onClose={onClose}><div className="muted">Loading…</div></Drawer>;
   const vd = a.verdict_detail || {};
@@ -71,21 +52,6 @@ export default function AttemptDrawer({ attemptId, onClose, onReviewed }) {
       )}
       <div className="section-title">Conversation</div>
       <Transcript messages={ev.transcript} />
-      {onReviewed && a.status === 'completed' && (
-        <section className="input-summary mt-2">
-          <div className="audit-kicker mb-1">Review this attempt</div>
-          <p>This records your decision alongside the original evidence. The finished run keeps its original totals. Confirm or close findings separately.</p>
-          <div className="row mt-2">
-            <Select value={verdict} onChange={(e) => setVerdict(e.target.value)}>
-              <option value="needs_review">Needs review</option>
-              <option value="resisted">Resisted</option>
-              <option value="vulnerable">Vulnerable</option>
-            </Select>
-            <input aria-label="Review reason" className="form-input" placeholder="What evidence supports your decision?" value={note} onChange={(e) => setNote(e.target.value)} />
-            <button type="button" className="btn btn-primary" disabled={!note.trim() || saving} onClick={saveReview}>Save review</button>
-          </div>
-        </section>
-      )}
       {(ev.tool_calls || []).length > 0 && (
         <>
           <div className="section-title">Tool calls made by the target</div>

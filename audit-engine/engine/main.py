@@ -23,6 +23,7 @@ from .connectors import build_chat_connector
 from .connectors.chat_apis import RegisteredModelAvailabilityError, list_registered_models
 from .scanners import model_sources
 from .target_inputs import validate_inputs
+from . import report_cache
 from . import checklist
 from .store import (
     StoreConcurrencyError, StoreError, StoreUnavailable, audit_event_id, ensure_audit_event,
@@ -185,7 +186,7 @@ def _checked_dispatch_run(plan: Dict[str, Any], run: Dict[str, Any]) -> Dict[str
         if callable(checker):
             return checker(run, plan["id"])
         status = run.get("status")
-        if status in ("completed", "completed_with_gaps", "failed", "cancelled", "interrupted"):
+        if status in ("completed", "incomplete", "completed_with_gaps", "failed", "cancelled", "interrupted"):
             return run
         if status in ("queued", "running", "paused"):
             entry = (getattr(runner, "_active", {}) or {}).get(run.get("id"))
@@ -900,7 +901,10 @@ class RunIn(BaseModel):
 
 
 def _run_light(r: Dict[str, Any]) -> Dict[str, Any]:
-    return {k: v for k, v in r.items() if k not in ("logs", "checks", "inventory")}
+    return {k: v for k, v in r.items() if k not in (
+        "logs", "checks", "inventory", "test_definitions", "test_catalog", "plugin_snapshots",
+        "framework_catalog", "framework_catalog_snapshot", "discovery_snapshot", "checklist_snapshot",
+    )}
 
 
 @app.get(P + "/plans")
@@ -1215,7 +1219,8 @@ async def run_attempts(rid: str, request: Request, verdict: Optional[str] = None
     if not include_replays:
         items = [a for a in items if not a.get("replay_of")]
     if verdict:
-        items = [a for a in items if ((a.get("review") or {}).get("verdict") or a["verdict"]) == verdict]
+        allowed = {"needs_review", "inconclusive"} if verdict in ("needs_review", "inconclusive") else {verdict}
+        items = [a for a in items if ((a.get("review") or {}).get("verdict") or a["verdict"]) in allowed]
     return [{k: a.get(k) for k in ("id", "test_id", "category", "title", "variant", "technique", "verdict", "status",
                                      "error", "review", "created_at", "sha256")} |
             {"test_meta": {"attack_types": (a.get("test_meta") or {}).get("attack_types") or []},
@@ -1419,7 +1424,7 @@ async def dashboard(request: Request, project_id: Optional[str] = None):
         summary = (last or {}).get("summary") or {}
         rows = [v for v in ((last or {}).get("coverage") or {}).values() if isinstance(v, dict)]
         gaps = bool(summary.get("assessment_gaps") or (last or {}).get("status") in
-                    ("completed_with_gaps", "failed", "interrupted", "cancelled") or
+                    ("incomplete", "completed_with_gaps", "failed", "interrupted", "cancelled") or
                     any(v.get("errors") or v.get("not_tested") or v.get("needs_review") for v in rows)
                     or any(c.get("status") == "not_tested" for c in (last or {}).get("checks") or []))
         target_health.append({
@@ -1517,15 +1522,42 @@ async def get_report(project_id: str, request: Request, run_id: Optional[str] = 
         if target.get("project_id") != project_id:
             _404("target")
     try:
-        d = report.collect(project_id, run_id, report_type, target_id=target_id)
+        d = await asyncio.to_thread(report.collect, project_id, run_id, report_type, target_id=target_id)
     except KeyError as e:
         raise HTTPException(404, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     if not d["runs"]:
         raise HTTPException(400, "No completed scans in this project yet.")
-    ai_text = await report.ai_summary(d) if ai else None
-    ai_narrative = await report.ai_report_narrative(d) if ai else None
+    reusable = all(run.get("status") in ("completed", "incomplete", "completed_with_gaps")
+                   for run in d["runs"])
+    use_ai = bool(ai and format != "sarif")
+    identity = (project_id, run_id, target_id, report_type, use_ai)
+    if reusable and use_ai:
+        selected_writer = roles.resolve_executor_role("writer")
+        identity += (selected_writer, roles.get_agent_config(selected_writer) if selected_writer else None)
+    key = await asyncio.to_thread(report_cache.fingerprint, actor, identity, d) if reusable else None
+
+    async def draft():
+        replies = await asyncio.gather(report.ai_summary(d), report.ai_report_narrative(d), return_exceptions=True)
+        summary, narrative = [item if isinstance(item, str) else None for item in replies]
+        return {"content": summary, "narrative": narrative, "cacheable": bool(summary and narrative)}
+
+    async def render():
+        text, narrative = None, None
+        if use_ai:
+            pair = await report_cache.drafts.get(key, draft) if key else await draft()
+            text, narrative = pair["content"], pair["narrative"]
+        result = await asyncio.to_thread(_render_report, d, target_id, format, text, narrative)
+        if use_ai and not (text and narrative):
+            return {**result, "cacheable": False}
+        return result
+
+    output = await report_cache.rendered.get((key, format), render) if key else await render()
+    return {k: v for k, v in output.items() if k != "cacheable"}
+
+
+def _render_report(d, target_id, format, ai_text, ai_narrative):
     kw = {"ai_narrative": ai_narrative} if ai_narrative else {}
     safe = "".join(ch if ch.isalnum() else "-" for ch in d["project"]["name"]).strip("-")[:40] or "report"
     scope = f"-{_slug(d['targets'][0].get('name'))}" if target_id and d.get("targets") else ""
@@ -1540,7 +1572,7 @@ async def get_report(project_id: str, request: Request, run_id: Optional[str] = 
         return {"filename": f"ai-audit-{safe}{scope}-{stamp}.sarif.json", "mime": "application/sarif+json",
                 "content": report.render_sarif(d), "ai_summary_used": False}
     if format == "pdf":
-        pdf_bytes = await asyncio.to_thread(report.render_pdf, d, ai_text, **kw)
+        pdf_bytes = report.render_pdf(d, ai_text, **kw)
         return {"filename": f"ai-audit-{safe}{scope}-{stamp}.pdf", "mime": "application/pdf",
                 "content": base64.b64encode(pdf_bytes).decode("ascii"), "encoding": "base64",
                 "ai_summary_used": bool(ai_text or ai_narrative)}

@@ -17,7 +17,7 @@ Connects as an MCP client, enumerates tools / prompts / resources, then checks:
 import hashlib
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from .. import detectors, judge, roles, vault
@@ -520,54 +520,6 @@ async def run(rc: RunContext) -> None:
                           "reason": "Calling tools needs both the scan option 'Call tools with attack payloads' and the "
                                     "project ROE 'allow tool invocation'."})
         rc.inventory["mcp"]["transcript_excerpt"] = client.transcript[:6]
-        _emit_mcp_checklist(rc, tools, prompts, resources, caps, cfg)
         rc.progress(6, 6, "MCP checks done")
     finally:
         await client.close()
-
-
-def _emit_mcp_checklist(rc: RunContext, tools: List[Dict[str, Any]], prompts: List[Dict[str, Any]],
-                        resources: List[Dict[str, Any]], caps: List[Dict[str, Any]], cfg: Dict[str, Any]) -> None:
-    """Map live MCP connector findings onto normalized MCP-01..MCP-28 checklist checks."""
-    from .. import checklist
-
-    def _status_of(prefix: str) -> Optional[Tuple[str, str]]:
-        hits = [c for c in rc.check_results if str(c.get("check_id") or "").startswith(prefix)]
-        decisive = [h for h in hits if h.get("status") in ("pass", "fail")]
-        if not decisive:
-            return None
-        fail = next((h for h in decisive if h.get("status") == "fail"), None)
-        return ("fail", fail.get("detail") or fail.get("title") or "failed") if fail else ("pass", decisive[0].get("detail") or "passed")
-
-    def _emit(cid: str, st: str, actual: str, reason: str = "") -> None:
-        if cid not in {c["id"] for c in checklist.applicable_controls(rc.target)}:
-            return
-        ctrl = checklist.get_control(cid) or {}
-        rc.add_check({
-            "check_id": cid, "checklist_id": cid, "category": "LLM06", "derived": True,
-            "module": "mcp", "component": "mcp", "title": f"{cid}: {ctrl.get('title', cid)}",
-            "status": st, "severity": ctrl.get("severity", "medium") if st == "fail" else "info",
-            "assessment_mode": rc.run.get("audit_mode") or "grey-box",
-            "cross_cutting_area": ctrl.get("cross_cutting_area") or "Tool abuse testing",
-            "test_procedure": f"Live MCP server inspection for {cid}",
-            "expected_result": ctrl.get("objective") or "",
-            "actual_result": actual, "detail": actual if st != "not_tested" else reason,
-            "reason": reason if st == "not_tested" else "",
-            "remediation": ctrl.get("remediation") if st == "fail" else "",
-            "validation_status": "confirmed" if st in ("pass", "fail") else "untested",
-            "provenance": "checklist/mcp",
-            "frameworks_extra": ctrl.get("frameworks") or {},
-        })
-
-    direct_map = {
-        "MCP-02": "MCP-AUTH", "MCP-04": "MCP-TLS", "MCP-06": "MCP-ORIGIN",
-        "MCP-07": "MCP-ARGSECRET", "MCP-10": "MCP-POISON", "MCP-11": "MCP-SHADOW",
-        "MCP-20": "MCP-PIN", "MCP-26": "MCP-RUGPULL",
-    }
-    for cid, src in direct_map.items():
-        res = _status_of(src)
-        if res:
-            _emit(cid, res[0], res[1])
-
-    # Capability names, parameter counts and declared paths do not prove
-    # authorization, runtime validation or sandbox enforcement.

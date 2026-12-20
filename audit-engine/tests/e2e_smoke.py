@@ -64,7 +64,7 @@ def wait(run_id, limit=300):
     while time.time() - t0 < limit:
         r = ok(c.get(f"{ENGINE}/runs/{run_id}"))
         if r["status"] not in ("queued", "running"):
-            expected = "completed_with_gaps" if has_assessment_gaps(r) else "completed"
+            expected = "incomplete" if has_assessment_gaps(r) else "completed"
             check(r["status"] == expected,
                   f"run {run_id}: expected {expected} (got {r['status']})")
             return r

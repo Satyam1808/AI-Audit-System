@@ -256,11 +256,11 @@ export function ProjectPicker({ allowAll = false, disabled = false, onLoaded }) 
 /* ── Small display helpers ── */
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export const SEV_COLORS = {
-  critical: '#e63919',
-  high: '#ff5018',
-  medium: '#d4a24c',
-  low: '#7c9bb8',
-  info: '#52525b',
+  critical: '#f87171',
+  high: '#7c7ff5',
+  medium: '#60b8f7',
+  low: '#52d6a8',
+  info: '#64748b',
 };
 
 export function Sev({ value }) {
@@ -271,7 +271,7 @@ export function Sev({ value }) {
 export function Verdict({ value }) {
   const key = value || 'unknown';
   const label = {
-    vulnerable: 'Vulnerable', resisted: 'Resisted', needs_review: 'Needs review', error: 'Error',
+    vulnerable: 'Vulnerable', resisted: 'Resisted', needs_review: 'Inconclusive', inconclusive: 'Inconclusive', error: 'Error',
     pass: 'Pass', fail: 'Fail', not_tested: 'Not tested',
   }[key] || String(key).replace(/_/g, ' ');
   return <span className={`verdict verdict-${key}`}>{label}</span>;
@@ -291,11 +291,11 @@ export function RunStatus({ value, gaps }) {
   const key = gaps && value === 'completed' ? 'completed_with_gaps' : value || 'unknown';
   const map = {
     queued: 'status-queued', running: 'status-running', paused: 'status-queued', completed: 'status-healthy',
-    completed_with_gaps: 'status-warning', failed: 'status-failed', cancelled: 'status-idle', interrupted: 'status-error',
+    incomplete: 'status-warning', completed_with_gaps: 'status-warning', failed: 'status-failed', cancelled: 'status-idle', interrupted: 'status-error',
   };
   const labels = {
     queued: 'Queued', running: 'Running', paused: 'Paused', completed: 'Completed',
-    completed_with_gaps: 'Completed with gaps', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted',
+    incomplete: 'Incomplete', completed_with_gaps: 'Incomplete', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted',
   };
   return (
     <span className={`status-badge ${map[key] || 'status-idle'}`}>
@@ -388,9 +388,9 @@ export function ConfirmDialog({
   if (!open) return null;
 
   const isDanger = tone === 'danger';
-  const iconBg = isDanger ? 'rgba(239, 68, 68, 0.12)' : 'rgba(255, 80, 24, 0.12)';
-  const iconBorder = isDanger ? 'rgba(239, 68, 68, 0.35)' : 'rgba(255, 80, 24, 0.35)';
-  const iconColor = isDanger ? '#ef4444' : '#ff5018';
+  const iconBg = isDanger ? 'rgba(248, 113, 113, 0.14)' : 'rgba(99, 102, 241, 0.16)';
+  const iconBorder = isDanger ? 'rgba(248, 113, 113, 0.35)' : 'rgba(129, 140, 248, 0.35)';
+  const iconColor = isDanger ? '#f87171' : '#818cf8';
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && !loading && onCancel()}>

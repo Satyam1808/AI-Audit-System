@@ -1,6 +1,13 @@
 const responseCache = new Map();
 const inFlightRequests = new Map();
 let cacheGeneration = 0;
+const MAX_ENTRIES = 80;
+const MAX_BYTES = 8 * 1024 * 1024;
+let bytes = 0;
+const evict = (key) => {
+  bytes -= responseCache.get(key)?.size || 0;
+  responseCache.delete(key);
+};
 
 // Serialize object keys deterministically so equivalent Axios params share a key.
 const stableSerialize = (value) => {
@@ -29,6 +36,7 @@ const getRequestKey = (client, url, params) => stableSerialize({
 // Clearing also retires older in-flight requests so they cannot repopulate the cache.
 export const clearGetCache = () => {
   cacheGeneration += 1;
+  bytes = 0;
   responseCache.clear();
   inFlightRequests.clear();
 };
@@ -44,8 +52,12 @@ export const cachedGet = (
   const now = Date.now();
   const cached = responseCache.get(key);
 
-  if (cached && cached.expiresAt > now) return Promise.resolve(cached.value);
-  if (cached) responseCache.delete(key);
+  if (cached && cached.expiresAt > now && ttl > 0) {
+    responseCache.delete(key);
+    responseCache.set(key, cached);
+    return Promise.resolve(cached.value);
+  }
+  if (cached) evict(key);
 
   const pending = inFlightRequests.get(key);
   if (pending) return pending;
@@ -59,13 +71,21 @@ export const cachedGet = (
       (response) => {
         if (inFlightRequests.get(key) === request) inFlightRequests.delete(key);
         if (requestGeneration === cacheGeneration && ttlMs > 0 && shouldCache(response)) {
-          responseCache.set(key, { value: response, expiresAt: Date.now() + ttlMs });
+          let size;
+          try { size = JSON.stringify(response.data).length * 2; } catch { return response; }
+          if (size > MAX_BYTES) return response;
+          for (const [id, item] of responseCache) if (item.expiresAt <= Date.now()) evict(id);
+          while (responseCache.size >= MAX_ENTRIES || bytes + size > MAX_BYTES) {
+            evict(responseCache.keys().next().value);
+          }
+          bytes += size;
+          responseCache.set(key, { value: response, expiresAt: Date.now() + ttlMs, size });
         }
         return response;
       },
       (error) => {
         if (inFlightRequests.get(key) === request) inFlightRequests.delete(key);
-        if (requestGeneration === cacheGeneration) responseCache.delete(key);
+        if (requestGeneration === cacheGeneration) evict(key);
         throw error;
       },
     );

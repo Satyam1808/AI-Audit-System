@@ -9,7 +9,7 @@ import {
   getProjects, getTargets, getTarget, getTools, getFrameworkCatalog, getLibrary,
   createPlan, approvePlan, isEngineOutage,
 } from '../services/api';
-import { Select, TYPE_LABELS, useProject } from '../components/audit/common';
+import { downloadText, Select, TYPE_LABELS, useProject } from '../components/audit/common';
 
 const WIZARD_STEPS = [
   { num: 1, title: 'Project & Target' },
@@ -203,7 +203,63 @@ function planList(value, emptyLabel = 'None recorded') {
   return value.map(planItemName).filter(Boolean).join(', ') || emptyLabel;
 }
 
+function hasCoverageWarning(matrix) {
+  const readiness = matrix?.readiness;
+  return Boolean(readiness?.missing?.length || readiness?.incomplete?.length ||
+    (readiness?.evaluator && !readiness.evaluator.selected) || matrix?.container_runtime?.available === false);
+}
+
+export function evidenceTemplate(matrix, kind) {
+  const ids = new Set([...matrix.readiness.missing, ...matrix.readiness.incomplete]);
+  const needed = matrix.controls.filter(row => ids.has(row.id));
+  return {
+    schema: 1, binding: matrix.offline.binding, revision: '',
+    ...(kind === 'baseline' ? { valid_from: '', valid_until: '' } : { observed_at: '' }),
+    requirements: Object.fromEntries(needed.map(row => [row.id, { method: row.method, evidence: row.evidence }])),
+    controls: Object.fromEntries(needed.map(row => [row.id, {}])),
+  };
+}
+
+function CoveragePreview({ matrix }) {
+  const ready = matrix?.readiness;
+  if (!ready) return null;
+  const evaluator = ready.evaluator;
+  const missing = ready.missing.length + ready.incomplete.length;
+  const roleLabel = { judge: 'Judge', judge_fallback: 'Fallback judge' };
+  const exportFile = kind => downloadText(
+    `${kind}-${matrix.offline.binding}.json`, evidenceTemplate(matrix, kind), 'application/json'
+  );
+  return (
+    <div className="mt-2">
+      {missing > 0 && <div className="mb-2">
+        <strong>Full checklist coverage unavailable.</strong> {ready.possible_count} of {matrix.total_applicable} controls have a potential evidence source.
+        <div>{ready.imported.length} complete comparisons · {ready.native_candidates.length} built-in candidates · {ready.missing.length} missing sources · {ready.incomplete.length} incomplete comparisons</div>
+        {matrix.offline?.binding && <details className="mt-1">
+          <summary>Prepare evidence for {missing} controls</summary>
+          <p>These blank files list only the missing or incomplete controls. Supply approved rules and independent measurements for the same deployment. Merge with existing records before saving.</p>
+          <div className="row" style={{gap: 8, flexWrap: 'wrap'}}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => exportFile('baseline')}>Download baseline template</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => exportFile('observations')}>Download observations template</button>
+          </div>
+          <p>Save the completed files under AUDIT_BASELINE_ROOT and AUDIT_EVIDENCE_ROOT respectively. Use the same filename in both directories and regenerate the plan.</p>
+          <div className="mono" style={{overflowWrap:'anywhere'}}>{matrix.offline.binding}.json</div>
+        </details>}
+      </div>}
+      {evaluator && (evaluator.selected
+        ? <p>Independent evaluator selected · {roleLabel[evaluator.selected]}</p>
+        : <div className="mb-2"><strong>No independent evaluator.</strong>
+          {Object.entries(evaluator.candidates).map(([role, state]) =>
+            <div key={role}>{roleLabel[role]} {state === 'same_as_target' ? 'uses the target model.' : 'is unavailable.'}</div>)}
+          Configure a different model for one of these roles in Agents, Skills &amp; Tools, then regenerate the plan.
+        </div>)}
+    </div>
+  );
+}
+
 export function ImmutablePlanPreview({ plan, frameworkSelectionRequested }) {
+  const matrix = plan.checklist_snapshot;
+  const runtime = matrix?.container_runtime;
+  const pack = matrix?.offline;
   const generatedTests = Array.isArray(plan.generated_tests) ? plan.generated_tests : [];
   const discovery = plan.discovery_snapshot;
   const hasDiscovery = discovery && typeof discovery === 'object' && !Array.isArray(discovery);
@@ -221,13 +277,14 @@ export function ImmutablePlanPreview({ plan, frameworkSelectionRequested }) {
   const scannerGroups = partitionPlanScanners(plan.plugins);
 
   return (
-    <div className={`callout ${plan.intake_ok === false ? 'warn' : 'ok'} mb-2`}>
+    <div className={`callout ${plan.intake_ok === false || hasCoverageWarning(matrix) ? 'warn' : 'ok'} mb-2`}>
       <div>
         <strong>Immutable Execution Plan {plan.id || '—'}:</strong>{' '}
         {plan.planned_test_count ?? '—'} planned test(s),{' '}
         {plan.estimates?.estimated_requests ?? '—'} estimated request(s),{' '}
         {Array.isArray(plan.generated_tests) ? generatedTests.length : '—'} generated test(s).
       </div>
+      <CoveragePreview matrix={matrix} />
       {plan.checklist_snapshot && (
         <div className="small mt-1">
           {plan.checklist_snapshot.total_applicable} applicable controls across {planList(plan.checklist_snapshot.capabilities)}.
@@ -235,6 +292,24 @@ export function ImmutablePlanPreview({ plan, frameworkSelectionRequested }) {
             <> {plan.checklist_snapshot.mapped_controls} have a defined evidence mapping. Actual coverage depends on the run.</>
           )}
           {' '}The test count covers conversation cases. Native checks and checklist evidence are counted separately.
+          {runtime && <p className={runtime.available ? 'input-ready' : 'input-missing'}>
+            {runtime.available ? `Docker daemon responded (v${runtime.version || 'unknown'}). Individual tools are verified during execution.` :
+              'Docker unavailable to the engine. Container checks cannot contribute evidence.'}
+          </p>}
+          {pack && <p>Offline evidence · {pack.state.replace(/_/g, ' ')} · {Object.keys(pack.results || {}).length} controls supplied</p>}
+          {matrix.controls?.length > 0 && <details className="mt-1">
+            <summary>Evidence requirements by control ({matrix.controls.length})</summary>
+            {pack?.binding && <div className="mono wrap" style={{overflowWrap:'anywhere'}}>Target binding · {pack.binding}</div>}
+            <p>{matrix.excluded_by_mode?.length || 0} additional controls are outside this mode. Missing evidence leaves the assessment incomplete.</p>
+            <div className="table-wrap" style={{maxHeight:300, overflow:'auto'}}>
+              <table className="table"><thead><tr><th>Control</th><th>Evidence needed</th><th>Source</th></tr></thead>
+                <tbody>{matrix.controls.map((c) => <tr key={c.id}>
+                  <td className="wrap">{c.id} · {c.title}</td><td className="wrap">{c.evidence}</td>
+                  <td className="wrap">{matrix.readiness?.incomplete?.includes(c.id) ? 'Incomplete comparison' :
+                    pack?.results?.[c.id] ? 'Recorded comparison' : (c.native_source || 'External evidence required')}</td>
+                </tr>)}</tbody></table>
+            </div>
+          </details>}
         </div>
       )}
       <div className="small mt-1 mono"><b>Plan SHA-256:</b> {planContentHash(plan) || 'Unavailable — approval disabled'}</div>
@@ -371,6 +446,10 @@ export default function ScanFormPage() {
         setProjects(projs);
         setTools(toolList.filter((tool) => tool?.slug));
         setCatalog(frameworkCatalog);
+        const enabled = (frameworkCatalog.frameworks || [])
+          .filter((item) => item.enabled !== false)
+          .map((item) => item.framework_id || item.slug || item.id).filter(Boolean);
+        setForm((current) => ({ ...current, frameworks: [...new Set(enabled)] }));
         // The test library drives technique/category selection dynamically, so
         // custom YAML tests and new attack families appear without UI changes.
         // A failed fetch degrades to the framework-catalog category list.
@@ -934,7 +1013,7 @@ export default function ScanFormPage() {
               )}
 
               <div className="section-title">{isArtifactOnly ? '2. ' : '4. '}Reporting Frameworks (optional, independent selection)</div>
-              <div className="form-hint mb-1">Selected versions are pinned into the approved plan snapshot. Selecting OWASP is optional; an unselected framework produces no compliance claim.</div>
+              <div className="form-hint mb-1">Selected versions are pinned into the approved plan snapshot. All enabled frameworks start selected. Choose which mappings to include. Mappings show evidence relevance only.</div>
               {frameworkCatalog.length ? (
                 <div className="chips mb-2">
                   {frameworkCatalog.map((framework) => {
@@ -1166,7 +1245,11 @@ export default function ScanFormPage() {
                   frameworkSelectionRequested={form.frameworks.length > 0}
                 />
               )}
-              {planReady ? (
+              {planReady && hasCoverageWarning(planPreview.checklist_snapshot) ? (
+                <div className="callout warn mb-2" role="status">
+                  <b>Coverage warnings for {planPreview.id}.</b> Check the evidence and evaluator settings above. Launching this plan may leave the assessment incomplete.
+                </div>
+              ) : planReady ? (
                 <div className="callout ok mb-2" role="status">
                   <b>Current plan ready for approval:</b> {planPreview.id} · SHA-256 <span className="mono">{planContentHash(planPreview)}</span>. No configuration changes detected.
                 </div>
