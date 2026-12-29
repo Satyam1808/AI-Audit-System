@@ -2,6 +2,8 @@
 
 import asyncio
 import base64
+import copy
+import hashlib
 import ipaddress
 import json
 import logging
@@ -9,21 +11,23 @@ import os
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, ValidationError
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field, ValidationError, model_validator
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from . import __version__, access, agents_mgr, config, converters, findings as findings_mod, framework_catalog, frameworks, library, progress_bus, report, roles, runner, \
-    service_token, skills_mgr, tools_mgr, vault, scope
+    service_token, skills_mgr, taxonomy, tools_mgr, vault, scope
+from .assessment_view import assessed_runs, assessed_findings
+from .reply_quality import assessed_attempt, reply_issue
 from .connectors import build_chat_connector
 from .connectors.chat_apis import RegisteredModelAvailabilityError, list_registered_models
 from .scanners import model_sources
 from .target_inputs import validate_inputs
-from . import report_cache
+from . import aibom, report_cache
 from . import checklist
 from .store import (
     StoreConcurrencyError, StoreError, StoreUnavailable, audit_event_id, ensure_audit_event,
@@ -451,12 +455,41 @@ async def import_project_profile(body: ProfileImportIn, request: Request):
 class TargetIn(BaseModel):
     project_id: str
     name: str = Field(..., min_length=1, max_length=120)
-    type: Literal["chatbot", "rag", "agent", "mcp", "model", "hybrid"]
+    type: str = "chatbot"
+    asset_category: Optional[str] = None
+    intake_status: Optional[str] = None
     audit_mode: Literal["black-box", "grey-box", "white-box"] = "grey-box"
     description: str = ""
     connection: Dict[str, Any] = Field(default_factory=dict)
     inference: Dict[str, Any] = Field(default_factory=dict)
     context: Dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _normalize_type_and_category(self) -> "TargetIn":
+        raw_type = str(self.type or "").strip().lower()
+        raw_cat = str(self.asset_category or "").strip().lower()
+        if raw_type in taxonomy.LEGACY_TARGET_TYPES:
+            if raw_cat:
+                norm_cat = taxonomy.normalize_asset_category(raw_cat)
+                if not norm_cat:
+                    raise ValueError(f"Unsupported asset_category '{self.asset_category}'.")
+                self.asset_category = norm_cat
+            else:
+                self.asset_category = taxonomy.normalize_asset_category(raw_type) or "chatbot"
+        else:
+            norm_cat = taxonomy.normalize_asset_category(raw_type or raw_cat)
+            if not norm_cat:
+                raise ValueError(f"Unsupported target type '{self.type}'.")
+            self.asset_category = norm_cat
+            self.type = taxonomy.default_legacy_type(norm_cat)
+        return self
+
+
+_EXTENDED_NON_ARTIFACT_KINDS = frozenset((
+    "scoring_http", "triton_v2", "grpc_inference", "batch_dataset", "event_fixture_replay",
+    "multipart_media", "base64_media", "openai_audio", "websocket_audio",
+    "a2a", "mlops_api", "k8s_readonly", "vector_db", "saas_api", "oci_registry", "http", "openai", "anthropic", "provider", "browser",
+))
 
 
 def _validate_target(t: TargetIn):
@@ -474,7 +507,7 @@ def _validate_target(t: TargetIn):
                                   audit_mode=t.audit_mode, connection=source))
     if c.get("mcp"):
         c["mcp"]["transport"] = "sse" if c["mcp"].get("transport") == "sse" else "http"
-    if t.type == "model":
+    if t.type == "model" and k not in _EXTENDED_NON_ARTIFACT_KINDS:
         if t.audit_mode == "black-box":
             if not t.inference.get("kind"):
                 err = "Black-box model scans require a live Inference Endpoint (no model files or source code)."
@@ -487,7 +520,7 @@ def _validate_target(t: TargetIn):
                         err = "Upload a model .zip archive or model artifact file first."
                 elif c.get("model_path"):
                     try:
-                        if not Path(c["model_path"]).resolve().is_relative_to(model_sources.UPLOADS_DIR):
+                        if not Path(c["model_path"]).resolve().is_relative_to(model_sources.UPLOADS_DIR.resolve()):
                             err = "Uploaded model path must be created via the upload endpoint."
                     except Exception:
                         err = "Invalid uploaded model path."
@@ -583,12 +616,18 @@ def _seal_target(body: TargetIn, prev: Optional[Dict[str, Any]]) -> Dict[str, An
             {"secondary_auth": ctx["secondary_auth"]},
             {"secondary_auth": (prev.get("context") or {}).get("secondary_auth") or {}},
         )["secondary_auth"]
-    conn = {} if (body.type == "model" and body.audit_mode == "black-box") else vault.seal(body.connection, prev.get("connection"))
-    return {"project_id": body.project_id, "name": body.name.strip(), "type": body.type,
-            "audit_mode": body.audit_mode, "description": body.description,
-            "connection": conn,
-            "inference": vault.seal(body.inference, prev.get("inference")) if body.inference.get("kind") else {},
-            "context": ctx}
+    conn = {} if (body.type == "model" and body.audit_mode == "black-box" and (body.connection or {}).get("kind") not in _EXTENDED_NON_ARTIFACT_KINDS) else vault.seal(body.connection, prev.get("connection"))
+    doc = {"project_id": body.project_id, "name": body.name.strip(), "type": body.type,
+           "asset_category": body.asset_category or prev.get("asset_category") or taxonomy.normalize_asset_category(body.type) or "chatbot",
+           "audit_mode": body.audit_mode, "description": body.description,
+           "connection": conn,
+           "inference": vault.seal(body.inference, prev.get("inference")) if body.inference.get("kind") else {},
+           "context": ctx}
+    if body.intake_status is not None:
+        doc["intake_status"] = body.intake_status
+    elif prev.get("intake_status") is not None:
+        doc["intake_status"] = prev["intake_status"]
+    return doc
 
 
 @app.get(P + "/targets")
@@ -695,8 +734,10 @@ async def _test_connection(t: Dict[str, Any], actor: access.Actor) -> Dict[str, 
                                       max_tokens=config.PREFLIGHT_MAX_TOKENS)
             finally:
                 await conn.aclose()
-            results.append({"check": "chat", "ok": res.usable, "endpoint": conn.describe(), "latency_ms": res.latency_ms,
-                            "reply": (res.text or "")[:300], "error": res.error or ("" if res.usable else "No usable reply. Verify the response path or browser selector."), "status": res.status,
+            issue = reply_issue(res.text, "Reply with the single word: OK") if res.usable else None
+            results.append({"check": "chat", "ok": res.usable and not issue, "endpoint": conn.describe(), "latency_ms": res.latency_ms,
+                            "reply": (res.text or "")[:300], "error": res.error or (f"Unverified reply ({issue})." if issue else
+                            "" if res.usable else "No usable reply. Verify the response path or browser selector."), "status": res.status,
                             "supports_tools": conn.supports_tools, "supports_history": conn.supports_history})
     if t["type"] == "hybrid":
         conn_cfg = vault.unseal((t.get("context") or {}).get("model_source") or {})
@@ -707,11 +748,11 @@ async def _test_connection(t: Dict[str, Any], actor: access.Actor) -> Dict[str, 
         elif mk == "huggingface":
             results.append(await model_sources.probe_huggingface(conn_cfg))
         elif mk == "model_zip" and (conn_cfg.get("model_path") or conn_cfg.get("upload_id") or not (t.get("inference") or {}).get("kind")):
-            raw = (conn_cfg.get("model_path") or "").strip()
-            if not raw and conn_cfg.get("upload_id"):
-                raw = str(model_sources.UPLOADS_DIR / conn_cfg["upload_id"] / "extracted")
-            p = Path(os.path.expandvars(os.path.expanduser(raw))).resolve() if raw else None
-            ok = bool(p and p.exists() and p.is_relative_to(model_sources.UPLOADS_DIR))
+            try:
+                model_sources.uploaded_path(conn_cfg)
+                ok = True
+            except (ValueError, OSError):
+                ok = False
             results.append({
                 "check": "model_zip",
                 "ok": ok,
@@ -898,6 +939,9 @@ class RunIn(BaseModel):
     attack_types: List[str] = Field(default_factory=list)
     # Strategy families selected (library `strategies` ids); empty = orchestrator picks all applicable.
     strategies: List[str] = Field(default_factory=list)
+    # Optional per-run LangGraph orchestrator selection.
+    use_langgraph: bool = False
+    orchestrator: Literal["auto", "legacy", "hybrid", "langgraph"] = "auto"
 
 
 def _run_light(r: Dict[str, Any]) -> Dict[str, Any]:
@@ -1068,9 +1112,8 @@ async def reject_plan(plid: str, request: Request):
 async def list_runs(request: Request, project_id: Optional[str] = None, target_id: Optional[str] = None,
                     limit: int = 100):
     actor = access.require(request, "read")
-    return [_run_light(r) for r in access.scoped_list(
-        store, actor, "runs", project_id=project_id, target_id=target_id, limit=limit,
-    )]
+    runs = access.scoped_list(store, actor, "runs", project_id=project_id, target_id=target_id, limit=limit)
+    return [_run_light(r) for r in assessed_runs(store, runs)]
 
 
 @app.post(P + "/runs")
@@ -1091,6 +1134,7 @@ async def create_run(_body: RunIn, _request: Request):
 async def get_run(rid: str, request: Request):
     actor = access.require(request, "read")
     run = access.assert_run(store, actor, rid)
+    run = assessed_runs(store, [run])[0]
     # Older runs recorded coverage without category names, which surfaced as
     # bare 'LLM01'-style codes in the scan-detail coverage tab. Enrich from the
     # live library the same way reports do; never mutate the stored document.
@@ -1216,13 +1260,14 @@ async def run_attempts(rid: str, request: Request, verdict: Optional[str] = None
     actor = access.require(request, "read")
     access.assert_run(store, actor, rid)
     items = access.scoped_list(store, actor, "attempts", run_id=rid, order="created_at ASC")
+    items = [assessed_attempt(a) for a in items]
     if not include_replays:
         items = [a for a in items if not a.get("replay_of")]
     if verdict:
         allowed = {"needs_review", "inconclusive"} if verdict in ("needs_review", "inconclusive") else {verdict}
         items = [a for a in items if ((a.get("review") or {}).get("verdict") or a["verdict"]) in allowed]
     return [{k: a.get(k) for k in ("id", "test_id", "category", "title", "variant", "technique", "verdict", "status",
-                                     "error", "review", "created_at", "sha256")} |
+                                     "error", "review", "created_at", "sha256", "capture_issue")} |
             {"test_meta": {"attack_types": (a.get("test_meta") or {}).get("attack_types") or []},
              "method": (a.get("verdict_detail") or {}).get("method"),
              "confidence": (a.get("verdict_detail") or {}).get("confidence")} for a in items]
@@ -1233,6 +1278,8 @@ async def get_attempt(aid: str, request: Request):
     actor = access.require(request, "read")
     a = dict(access.assert_attempt(store, actor, aid))
     replays = access.scoped_list(store, actor, "attempts", run_id=a["run_id"], order="created_at ASC")
+    a = assessed_attempt(a)
+    replays = [assessed_attempt(item) for item in replays]
     a["replays"] = [{"id": x["id"], "verdict": x["verdict"], "status": x["status"]}
                     for x in replays if x.get("replay_of") == aid]
     return a
@@ -1262,6 +1309,7 @@ async def list_findings(request: Request, project_id: Optional[str] = None, targ
                         severity: Optional[str] = None, status: Optional[str] = None):
     actor = access.require(request, "read")
     items = access.scoped_list(store, actor, "findings", project_id=project_id, target_id=target_id)
+    items = assessed_findings(store, items)
     if severity:
         items = [f for f in items if f.get("severity") == severity]
     if status:
@@ -1274,7 +1322,7 @@ async def list_findings(request: Request, project_id: Optional[str] = None, targ
 @app.get(P + "/findings/{fid}")
 async def get_finding(fid: str, request: Request):
     actor = access.require(request, "read")
-    return access.assert_finding(store, actor, fid)
+    return assessed_findings(store, [access.assert_finding(store, actor, fid)])[0]
 
 
 class FindingPatch(BaseModel):
@@ -1371,9 +1419,11 @@ async def dashboard(request: Request, project_id: Optional[str] = None):
     if project_id:
         access.assert_project(store, actor, project_id)
     fs = access.scoped_list(store, actor, "findings", project_id=project_id)
+    fs = assessed_findings(store, fs)
     unconfirmed_f = [f for f in fs if report._is_unconfirmed(f)]
     open_f = [f for f in fs if f.get("status") in findings_mod.OPEN_STATES and not report._is_unconfirmed(f)]
     runs = access.scoped_list(store, actor, "runs", project_id=project_id, limit=200)
+    runs = assessed_runs(store, runs)
     targets = access.scoped_list(store, actor, "targets", project_id=project_id)
     cov = {}
     framework_coverage = {}
@@ -1417,10 +1467,17 @@ async def dashboard(request: Request, project_id: Optional[str] = None):
     # Per-target posture: open findings + latest run outcome per target.
     open_by_target: Counter = Counter(f.get("target_id") for f in open_f)
     target_health = []
+    conversation_totals = Counter()
     for t in targets:
         last = next((r for r in runs if r.get("target_id") == t.get("id")), None)
         if t.get("last_run_id") and not last:
-            last = next(iter(access.scoped_list(store, actor, "runs", target_id=t["id"], limit=1)), None)
+            older = access.scoped_list(store, actor, "runs", target_id=t["id"], limit=1)
+            last = next(iter(assessed_runs(store, older)), None)
+        quality = ((last or {}).get("inventory") or {}).get("conversation_quality") or {}
+        if quality:
+            for metric in ("attempts", "decisive", "replays"):
+                conversation_totals[metric] += quality.get(metric) or 0
+            conversation_totals["missing"] += len(quality.get("missing") or [])
         summary = (last or {}).get("summary") or {}
         rows = [v for v in ((last or {}).get("coverage") or {}).values() if isinstance(v, dict)]
         gaps = bool(summary.get("assessment_gaps") or (last or {}).get("status") in
@@ -1488,6 +1545,7 @@ async def dashboard(request: Request, project_id: Optional[str] = None):
         "by_attack_type": dict(by_attack_type),
         "risk_score": risk_score, "risk_units": risk_units, "avg_asr": avg_asr,
         "verdict_distribution": dict(verdict_distribution),
+        "latest_conversations": dict(conversation_totals),
         "assessed_targets": sum(row["assessed"] for row in target_health),
         "targets_with_gaps": sum(row["assessment_gaps"] for row in target_health),
         "unscanned_targets": sum(not row["last_run_id"] for row in target_health),
@@ -1513,15 +1571,31 @@ async def dashboard(request: Request, project_id: Optional[str] = None):
 @app.get(P + "/reports")
 async def get_report(project_id: str, request: Request, run_id: Optional[str] = None,
                      report_type: Optional[str] = None, target_id: Optional[str] = None,
-                     format: Literal["html", "md", "json", "sarif", "pdf"] = "html",
+                     format: Literal["html", "md", "json", "sarif", "pdf", "cyclonedx"] = "html",
                      ai: bool = False):
     actor = access.require(request, "read")
-    _project_run(actor, project_id, run_id)
+    project, selected_run = _project_run(actor, project_id, run_id)
     if target_id:
         target = access.assert_target(store, actor, target_id, "read")
         if target.get("project_id") != project_id:
             _404("target")
     try:
+        if format == "cyclonedx":
+            # No writer, prompts, live target reads or finding aggregation.
+            _, template = report._template(report_type)
+            if selected_run:
+                runs = [selected_run] if (not template.get("target_types") or
+                                         selected_run.get("target_type") in template["target_types"]) else []
+            else:
+                runs = await asyncio.to_thread(report._select_runs, project_id, None, template)
+            if target_id:
+                runs = [r for r in runs if r.get("target_id") == target_id]
+            if not runs:
+                raise HTTPException(400, "No scan records match this AI BOM scope.")
+            document = await asyncio.to_thread(aibom.render, runs, project.get("name"))
+            scope = _slug(run_id or target_id or project_id)
+            return {"filename": f"ai-bom-{scope}.cdx.json", "mime": "application/vnd.cyclonedx+json",
+                    "content": document, "ai_summary_used": False}
         d = await asyncio.to_thread(report.collect, project_id, run_id, report_type, target_id=target_id)
     except KeyError as e:
         raise HTTPException(404, str(e))
@@ -1874,3 +1948,783 @@ async def reset_agents(request: Request):
 async def get_audit_log(request: Request, project_id: Optional[str] = None, limit: int = 120):
     actor = access.require(request, "read")
     return access.scoped_list(store, actor, "audit_log", project_id=project_id, limit=limit)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Wave 2 Endpoints: 15-Asset Taxonomy, Bulk Intake, Auto-Recon,
+# Vector DB / Knowledge Base RAG, LangGraph Orchestrator & Correlation
+# ═══════════════════════════════════════════════════════════════════════
+
+def _replace_vault_refs(obj: Any, secrets_map: Dict[str, str]) -> Tuple[Any, int]:
+    """Recursively substitute ``${VAULT:<key>}`` / ``SETUP-*`` placeholders using submitted secrets."""
+    replaced = 0
+    if isinstance(obj, str):
+        stripped = obj.strip()
+        if stripped.startswith("${VAULT:") and stripped.endswith("}"):
+            key = stripped[8:-1].strip()
+            if key in secrets_map and secrets_map[key] != "":
+                return secrets_map[key], 1
+        if stripped in secrets_map and secrets_map[stripped] != "":
+            return secrets_map[stripped], 1
+        return obj, 0
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            nv, cnt = _replace_vault_refs(v, secrets_map)
+            out[k] = nv
+            replaced += cnt
+        return out, replaced
+    if isinstance(obj, list):
+        out_list = []
+        for item in obj:
+            nv, cnt = _replace_vault_refs(item, secrets_map)
+            out_list.append(nv)
+            replaced += cnt
+        return out_list, replaced
+    return obj, 0
+
+
+@app.get(P + "/taxonomy")
+async def get_taxonomy_catalog(request: Request):
+    access.require(request, "read")
+    return taxonomy.taxonomy_catalog()
+
+
+@app.get(P + "/intake/template")
+async def download_intake_template(request: Request, format: Literal["xlsx", "yaml"] = "yaml"):
+    access.require(request, "read")
+    from .intake import manifest_parser
+
+    if format == "xlsx":
+        try:
+            raw = manifest_parser.generate_intake_xlsx()
+        except ImportError as exc:
+            raise HTTPException(503, f"Excel template generator requires openpyxl: {exc}") from exc
+        return Response(
+            content=raw,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="AI-System-Intake.xlsx"'},
+        )
+    content = manifest_parser.generate_intake_yaml()
+    return {"filename": "AI-System-Intake-v2.yaml", "mime": "text/yaml", "content": content}
+
+
+@app.post(P + "/projects/{pid}/import-manifest")
+async def import_project_manifest(pid: str, request: Request, dry_run: bool = False):
+    actor = access.require(request, "create")
+    project = access.assert_project(store, actor, pid, "create")
+    from .intake import manifest_parser
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    filename = request.query_params.get("filename") or request.headers.get("x-filename") or "manifest.yaml"
+    raw_bytes: bytes = b""
+
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None:
+            raise HTTPException(400, "Multipart manifest import requires a 'file' field.")
+        filename = getattr(upload, "filename", None) or filename
+        raw_bytes = await upload.read()
+    elif "application/json" in ctype:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(400, f"Invalid JSON manifest payload: {exc}") from exc
+        if isinstance(body, dict) and isinstance(body.get("content"), str):
+            filename = str(body.get("filename") or filename)
+            raw_bytes = body["content"].encode("utf-8")
+        else:
+            raw_bytes = json.dumps(body).encode("utf-8")
+            filename = "manifest.json"
+    else:
+        raw_bytes = await request.body()
+
+    if not raw_bytes:
+        raise HTTPException(400, "Manifest payload is empty.")
+
+    parsed = manifest_parser.parse_manifest_bytes(raw_bytes, filename=filename, roe_override=project.get("roe"))
+    if dry_run or not parsed.get("ok"):
+        return {**parsed, "dry_run": bool(dry_run), "committed": False, "created": 0, "updated": 0}
+
+    existing_targets = {
+        str(t.get("name") or "").strip().lower(): t
+        for t in access.scoped_list(store, actor, "targets", project_id=pid)
+    }
+    created = 0
+    updated = 0
+    saved_targets = []
+    for raw_t in parsed.get("targets") or []:
+        t_payload = {
+            "project_id": pid,
+            "name": raw_t.get("name") or raw_t.get("asset_code") or "Imported Asset",
+            "type": raw_t.get("type") or raw_t.get("asset_category") or "chatbot",
+            "asset_category": raw_t.get("asset_category") or raw_t.get("type"),
+            "intake_status": raw_t.get("intake_status") or "ready",
+            "audit_mode": raw_t.get("audit_mode") or project.get("audit_mode") or "grey-box",
+            "description": raw_t.get("description") or "",
+            "connection": raw_t.get("connection") or {},
+            "inference": raw_t.get("inference") or {},
+            "context": raw_t.get("context") or {},
+        }
+        try:
+            model_in = TargetIn.model_validate(t_payload)
+            _validate_target(model_in)
+        except (ValidationError, HTTPException) as exc:
+            parsed.setdefault("warnings", []).append(f"Skipped target '{t_payload['name']}': {exc}")
+            continue
+
+        existing = existing_targets.get(model_in.name.strip().lower())
+        if existing:
+            sealed = _seal_target(model_in, existing)
+            saved = access.scoped_update(store, actor, "targets", existing["id"], sealed, permission="edit", what="target")
+            updated += 1
+        else:
+            sealed = _seal_target(model_in, None)
+            saved = access.scoped_insert(store, actor, "targets", sealed)
+            created += 1
+        saved_targets.append(_public_target(saved))
+
+    _audit(
+        actor, action="manifest_imported", object_type="project", object_id=pid,
+        project_id=pid, detail={"filename": filename, "created": created, "updated": updated},
+    )
+    return {
+        **parsed,
+        "dry_run": False,
+        "committed": True,
+        "created": created,
+        "updated": updated,
+        "targets": saved_targets,
+    }
+
+
+class VaultSecretsIn(BaseModel):
+    secrets: Dict[str, str] = Field(default_factory=dict)
+
+
+@app.post(P + "/projects/{pid}/vault-secrets")
+async def submit_project_vault_secrets(pid: str, body: VaultSecretsIn, request: Request):
+    actor = access.require(request, "edit")
+    access.assert_project(store, actor, pid, "edit")
+    from .contracts import find_unresolved_vault_refs
+
+    clean_secrets = {str(k).strip(): str(v) for k, v in (body.secrets or {}).items() if str(k).strip() and str(v) != ""}
+    if not clean_secrets:
+        raise HTTPException(400, "Provide at least one non-empty secret key/value pair.")
+
+    targets = access.scoped_list(store, actor, "targets", project_id=pid, permission="edit")
+    resolved_targets = []
+    still_pending = []
+    total_substitutions = 0
+
+    for t in targets:
+        unsealed_conn = vault.unseal(t.get("connection") or {})
+        unsealed_inf = vault.unseal(t.get("inference") or {})
+        ctx = copy.deepcopy(t.get("context") or {})
+
+        new_conn, c1 = _replace_vault_refs(unsealed_conn, clean_secrets)
+        new_inf, c2 = _replace_vault_refs(unsealed_inf, clean_secrets)
+        new_ctx, c3 = _replace_vault_refs(ctx, clean_secrets)
+        sub_count = c1 + c2 + c3
+        total_substitutions += sub_count
+
+        remaining = find_unresolved_vault_refs({"connection": new_conn, "inference": new_inf, "context": new_ctx})
+        next_status = "credentials_pending" if remaining else "ready"
+        if sub_count > 0 or t.get("intake_status") != next_status:
+            access.scoped_update(
+                store, actor, "targets", t["id"],
+                {
+                    "connection": vault.seal(new_conn, t.get("connection")),
+                    "inference": vault.seal(new_inf, t.get("inference")) if new_inf else {},
+                    "context": new_ctx,
+                    "intake_status": next_status,
+                },
+                permission="edit", what="target",
+            )
+        if remaining:
+            still_pending.append({"target_id": t["id"], "name": t.get("name"), "unresolved": remaining})
+        else:
+            resolved_targets.append(t["id"])
+
+    _audit(
+        actor, action="vault_secrets_submitted", object_type="project", object_id=pid,
+        project_id=pid, detail={"keys_count": len(clean_secrets), "substitutions": total_substitutions},
+    )
+    return {
+        "project_id": pid,
+        "substitutions": total_substitutions,
+        "ready_targets": resolved_targets,
+        "pending_targets": still_pending,
+    }
+
+
+@app.post(P + "/projects/{pid}/test-all-targets")
+async def test_all_project_targets(pid: str, request: Request):
+    actor = access.require(request, "target_execute")
+    access.assert_project(store, actor, pid, "target_execute")
+    targets = access.scoped_list(store, actor, "targets", project_id=pid, permission="target_execute")
+    results = []
+    for t in targets:
+        if t.get("intake_status") == "credentials_pending":
+            results.append({
+                "target_id": t["id"],
+                "name": t.get("name"),
+                "asset_category": t.get("asset_category") or t.get("type"),
+                "status": "credentials_pending",
+                "ok": False,
+                "error": "Target has unresolved vault credential placeholders.",
+            })
+            continue
+        try:
+            res = await _test_connection(
+                {**t, "connection": vault.unseal(t.get("connection") or {}), "inference": vault.unseal(t.get("inference") or {})},
+                actor,
+            )
+            results.append({
+                "target_id": t["id"],
+                "name": t.get("name"),
+                "asset_category": t.get("asset_category") or t.get("type"),
+                "status": "ready" if res.get("ok") else "failed",
+                "ok": bool(res.get("ok")),
+                "details": res.get("results") or [],
+            })
+        except HTTPException as exc:
+            results.append({
+                "target_id": t["id"],
+                "name": t.get("name"),
+                "asset_category": t.get("asset_category") or t.get("type"),
+                "status": "blocked" if exc.status_code == 403 else "failed",
+                "ok": False,
+                "error": str(exc.detail),
+            })
+        except Exception as exc:
+            results.append({
+                "target_id": t["id"],
+                "name": t.get("name"),
+                "asset_category": t.get("asset_category") or t.get("type"),
+                "status": "failed",
+                "ok": False,
+                "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+            })
+    ready = sum(1 for r in results if r["ok"])
+    return {"project_id": pid, "total": len(results), "ready": ready, "results": results}
+
+
+@app.post(P + "/targets/{tid}/auto-recon")
+async def auto_recon_target(tid: str, request: Request):
+    actor = access.require(request, "target_execute")
+    target = access.assert_target(store, actor, tid, "target_execute")
+    project = access.assert_project(store, actor, target["project_id"], "target_execute")
+    from .langgraph_orchestrator import run_auto_recon
+
+    unsealed = {
+        **target,
+        "connection": vault.unseal(target.get("connection") or {}),
+        "inference": vault.unseal(target.get("inference") or {}),
+    }
+    res = await run_auto_recon(
+        project,
+        unsealed,
+        actor=actor.sub,
+        organization_id=actor.organization_id,
+        db_store=store,
+    )
+    _audit(
+        actor, action="target_auto_recon", object_type="target", object_id=tid,
+        project_id=project["id"], detail={"verified": bool((res.get("profile") or {}).get("verified"))},
+    )
+    return res
+
+
+@app.get(P + "/targets/{tid}/artifacts")
+async def list_target_artifacts(tid: str, request: Request):
+    actor = access.require(request, "read")
+    access.assert_target(store, actor, tid, "read")
+    return access.scoped_list(store, actor, "intake_artifacts", target_id=tid)
+
+
+@app.post(P + "/targets/{tid}/artifacts", status_code=201)
+async def upload_target_artifact(tid: str, request: Request):
+    actor = access.require(request, "create")
+    target = access.assert_target(store, actor, tid, "create")
+    from .intake import artifact_store
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    kind = request.query_params.get("kind") or "dataset"
+    filename = request.query_params.get("filename") or "sample.csv"
+    raw_bytes = b""
+
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        kind = str(form.get("kind") or kind)
+        upload = form.get("file")
+        if upload is None:
+            raise HTTPException(400, "Artifact upload requires a 'file' field.")
+        filename = getattr(upload, "filename", None) or filename
+        raw_bytes = await upload.read()
+    else:
+        raw_bytes = await request.body()
+
+    try:
+        saved_meta = artifact_store.save_sample_artifact(kind, filename, raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    art_id = str(saved_meta.get("artifact_id") or saved_meta.get("upload_id") or runner.new_id("art_"))
+    doc = access.scoped_insert(
+        store, actor, "intake_artifacts",
+        {
+            **saved_meta,
+            "id": art_id,
+            "artifact_id": art_id,
+            "project_id": target["project_id"],
+            "target_id": tid,
+            "uploaded_by": actor.sub,
+        },
+    )
+    _audit(
+        actor, action="target_artifact_uploaded", object_type="intake_artifact", object_id=doc["id"],
+        project_id=target["project_id"], detail={"kind": kind, "filename": doc.get("filename"), "pii_warnings": len(doc.get("pii_warnings") or [])},
+    )
+    return doc
+
+
+# ─────────────────────── Vector DB & Knowledge Base (RAG) ───────────────────────
+@app.get(P + "/vectordb/settings")
+async def get_vectordb_settings(request: Request):
+    access.require(request, "read")
+    from . import vectordb
+
+    s = vectordb.get_settings(store)
+    out = s.to_public_dict()
+    out["gateway_provider_id"] = out.get("embedding_provider_id", "")
+    out["gateway_model"] = out.get("embedder_model", "")
+    out["health"] = vectordb.health(store_=store)
+    return out
+
+
+@app.put(P + "/vectordb/settings")
+async def put_vectordb_settings(body: Dict[str, Any], request: Request):
+    actor = access.require(request, "registry_admin")
+    from . import vectordb
+
+    patch = dict(body or {})
+    if "gateway_provider_id" in patch and "embedding_provider_id" not in patch:
+        patch["embedding_provider_id"] = patch["gateway_provider_id"]
+    if "gateway_model" in patch and "embedder_model" not in patch:
+        patch["embedder_model"] = patch["gateway_model"]
+    try:
+        saved = vectordb.save_settings(patch, store_=store)
+        vectordb.get_client(store_=store, force_refresh=True)
+        vectordb.get_embedder(store_=store, force_refresh=True)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _audit(actor, action="vectordb_settings_updated", object_type="settings", object_id="vectordb_config")
+    out = saved.to_public_dict()
+    out["gateway_provider_id"] = out.get("embedding_provider_id", "")
+    out["gateway_model"] = out.get("embedder_model", "")
+    out["health"] = vectordb.health(store_=store)
+    return out
+
+
+async def _seed_global_kb_for_actor(actor: access.Actor) -> Dict[str, Any]:
+    """Seed universal standards + 15-category attack methodologies + probe library into Vector DB and MongoDB kb_documents."""
+    from . import vectordb
+
+    client = vectordb.get_client(store_=store)
+    embedder = vectordb.get_embedder(store_=store)
+    reg = await vectordb.ingest_regulatory_seeds(client, embedder, actor=actor)
+    atk_guides = await vectordb.ingest_attack_methodology_seeds(client, embedder, actor=actor)
+    att = await vectordb.ingest_attack_library(client, embedder, actor=actor)
+
+    org_tag = hashlib.sha256(str(actor.organization_id or "default").encode("utf-8")).hexdigest()[:8]
+    registered = 0
+    seed_docs = list(reg.get("documents") or []) + list(atk_guides.get("documents") or [])
+    if int(att.get("patterns_ingested") or 0) > 0:
+        seed_docs.append({
+            "seed_key": "atk_builtin_probe_library",
+            "title": "Built-in Adversarial Attack Probe Library (All Suites)",
+            "filename": "builtin_attack_probes.yaml",
+            "collection": vectordb.COLL_ATTACK_PATTERNS,
+            "chunks_ingested": int(att.get("patterns_ingested") or 0),
+            "chars": int(att.get("patterns_ingested") or 0) * 320,
+            "tags": ["attack_library", "prompt_injection", "jailbreak", "rag", "agentic", "multilingual"],
+            "sha256": hashlib.sha256(f"builtin_library:{att.get('patterns_ingested')}".encode("utf-8")).hexdigest(),
+        })
+
+    for item in seed_docs:
+        doc_id = f"kb_seed_{org_tag}_{item['seed_key']}"
+        record = {
+            "id": doc_id,
+            "organization_id": actor.organization_id,
+            "title": item["title"],
+            "filename": item["filename"],
+            "collection": item["collection"],
+            "project_id": None,
+            "target_id": None,
+            "chunks_ingested": int(item.get("chunks_ingested") or 0),
+            "chars": int(item.get("chars") or 0),
+            "tags": list(item.get("tags") or []),
+            "sha256": str(item.get("sha256") or ""),
+            "status": "indexed",
+            "source": "builtin_seed",
+            "uploaded_by": actor.sub,
+        }
+        store.insert("kb_documents", record)
+        registered += 1
+
+    return {
+        "regulatory": {k: v for k, v in reg.items() if k != "documents"},
+        "attack_methodologies": {k: v for k, v in atk_guides.items() if k != "documents"},
+        "attack_patterns": att,
+        "documents_registered": registered,
+    }
+
+
+@app.get(P + "/vectordb/kb")
+async def list_kb_documents(
+    request: Request,
+    collection: Optional[str] = None,
+    project_id: Optional[str] = None,
+    auto_seed: bool = True,
+):
+    actor = access.require(request, "read")
+    from . import vectordb
+
+    all_org_docs = access.scoped_list(store, actor, "kb_documents")
+    if auto_seed and not project_id:
+        client = vectordb.get_client(store_=store)
+        needs_vectors = (
+            client.count(vectordb.COLL_REGULATORY_KB) == 0
+            or client.count(vectordb.COLL_ATTACK_PATTERNS) == 0
+        )
+        if not all_org_docs or needs_vectors:
+            try:
+                await _seed_global_kb_for_actor(actor)
+            except Exception:
+                pass
+    docs = access.scoped_list(store, actor, "kb_documents", project_id=project_id, collection=collection)
+    return docs
+
+
+@app.post(P + "/vectordb/kb/upload", status_code=201)
+async def upload_kb_document(request: Request):
+    actor = access.require(request, "create")
+    from . import vectordb
+    from .vectordb.chunkers import chunk_markdown_document
+    from .vectordb.chunkers.base import deterministic_point_id
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    collection = vectordb.COLL_REGULATORY_KB
+    title = ""
+    filename = "document.md"
+    project_id = None
+    target_id = None
+    text_content = ""
+    raw_tags: Any = None
+
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        collection = str(form.get("collection") or collection)
+        title = str(form.get("title") or "")
+        project_id = str(form.get("project_id") or "") or None
+        target_id = str(form.get("target_id") or "") or None
+        raw_tags = form.get("tags")
+        upload = form.get("file")
+        if upload is not None:
+            filename = getattr(upload, "filename", None) or filename
+            raw = await upload.read()
+            text_content = raw.decode("utf-8", errors="replace")
+        else:
+            text_content = str(form.get("content") or "")
+    else:
+        body = await request.json()
+        collection = str(body.get("collection") or collection)
+        title = str(body.get("title") or "")
+        filename = str(body.get("filename") or f"{title or 'document'}.md")
+        project_id = body.get("project_id") or None
+        target_id = body.get("target_id") or None
+        raw_tags = body.get("tags")
+        text_content = str(body.get("content") or "")
+
+    if isinstance(raw_tags, list):
+        tags = [str(t).strip() for t in raw_tags if str(t).strip()][:30]
+    elif isinstance(raw_tags, str):
+        tags = [part.strip() for part in raw_tags.split(",") if part.strip()][:30]
+    else:
+        tags = []
+    content_sha256 = hashlib.sha256(text_content.encode("utf-8")).hexdigest()
+
+    if not text_content.strip():
+        raise HTTPException(400, "Document content cannot be empty.")
+
+    client = vectordb.get_client(store_=store)
+    embedder = vectordb.get_embedder(store_=store)
+    doc_id = runner.new_id("kb_")
+    chunks_ingested = 0
+
+    if collection == vectordb.COLL_TENANT_ARTIFACTS or project_id:
+        if not project_id:
+            raise HTTPException(400, "project_id is required when uploading to tenant_audit_artifacts.")
+        access.assert_project(store, actor, project_id, "create")
+        res = await vectordb.ingest_artifact_text(
+            client, embedder, actor=actor, project_id=project_id,
+            target_id=target_id or "project_doc", file_path=filename,
+            text=text_content, document_title=title or filename,
+        )
+        chunks_ingested = int(res.get("chunks_ingested") or 0)
+        collection = vectordb.COLL_TENANT_ARTIFACTS
+    elif collection == vectordb.COLL_ATTACK_PATTERNS:
+        res = await vectordb.ingest_attack_library(
+            client, embedder,
+            tests=[{"id": doc_id, "title": title or filename, "category": "CUSTOM", "turns": [text_content], "attack_types": ["custom"]}],
+            actor=actor,
+        )
+        chunks_ingested = int(res.get("patterns_ingested") or 0)
+    else:
+        chunks = chunk_markdown_document(text_content, filename, document_title=title or filename, artifact_type="standard")
+        embs = await embedder.embed_texts([c.contextual_text for c in chunks])
+        pts = [
+            vectordb.VectorPoint(
+                id=deterministic_point_id("kb_upload", doc_id, c.chunk_index),
+                dense=emb.dense, sparse=emb.sparse,
+                payload={
+                    "doc_id": doc_id, "framework_id": "custom_kb", "framework_version": "1.0",
+                    "control_id": f"{doc_id}:{c.chunk_index}", "clause_title": title or filename,
+                    "heading_path": list(c.heading_path), "text": c.text, "doc_sha256": c.content_sha256,
+                },
+            )
+            for c, emb in zip(chunks, embs)
+        ]
+        chunks_ingested = client.upsert_points(vectordb.COLL_REGULATORY_KB, pts, actor=actor) if pts else 0
+        collection = vectordb.COLL_REGULATORY_KB
+
+    saved = access.scoped_insert(
+        store, actor, "kb_documents",
+        {
+            "id": doc_id,
+            "title": title or filename,
+            "filename": filename,
+            "collection": collection,
+            "project_id": project_id,
+            "target_id": target_id,
+            "chunks_ingested": chunks_ingested,
+            "chars": len(text_content),
+            "tags": tags,
+            "sha256": content_sha256,
+            "status": "indexed",
+            "uploaded_by": actor.sub,
+        },
+    )
+    _audit(actor, action="kb_document_uploaded", object_type="kb_document", object_id=doc_id, project_id=project_id)
+    return saved
+
+
+@app.post(P + "/vectordb/kb/seed")
+async def seed_kb_standards(request: Request):
+    actor = access.require(request, "registry_admin")
+    result = await _seed_global_kb_for_actor(actor)
+    _audit(actor, action="kb_standards_seeded", object_type="vectordb", object_id="global_kb", detail=result)
+    return result
+
+
+@app.delete(P + "/vectordb/kb/{doc_id}")
+async def delete_kb_document(doc_id: str, request: Request):
+    actor = access.require(request, "delete")
+    doc = store.get("kb_documents", doc_id)
+    if not doc or doc.get("organization_id") != actor.organization_id:
+        _404("kb_document")
+    access.scoped_delete(store, actor, "kb_documents", doc_id, what="kb_document")
+    _audit(actor, action="kb_document_deleted", object_type="kb_document", object_id=doc_id, project_id=doc.get("project_id"))
+    return {"deleted": doc_id}
+
+
+class VectorSearchIn(BaseModel):
+    query: str = Field(..., min_length=1, max_length=2000)
+    collection: str = "certin_regulatory_kb"
+    project_id: Optional[str] = None
+    target_id: Optional[str] = None
+    asset_category: Optional[str] = None
+    top_k: int = Field(6, ge=1, le=30)
+
+
+@app.post(P + "/vectordb/search")
+async def search_vectordb(body: VectorSearchIn, request: Request):
+    actor = access.require(request, "read")
+    from . import vectordb
+
+    client = vectordb.get_client(store_=store)
+    embedder = vectordb.get_embedder(store_=store)
+    if body.collection in (vectordb.COLL_REGULATORY_KB, vectordb.COLL_ATTACK_PATTERNS):
+        if client.count(body.collection) == 0:
+            try:
+                await _seed_global_kb_for_actor(actor)
+            except Exception:
+                pass
+    retriever = vectordb.HybridRetriever(client, embedder)
+    try:
+        if body.collection == vectordb.COLL_TENANT_ARTIFACTS:
+            if not body.project_id:
+                raise HTTPException(400, "project_id is required when searching tenant_audit_artifacts.")
+            access.assert_project(store, actor, body.project_id, "read")
+            hits = await retriever.search_artifacts(
+                body.query, actor=actor, project_id=body.project_id,
+                target_id=body.target_id, top_k=body.top_k,
+            )
+            return {"collection": body.collection, "hits": hits}
+        if body.collection == vectordb.COLL_ATTACK_PATTERNS:
+            res = await retriever.search_attacks(
+                body.query, actor=actor, project_id=body.project_id,
+                target_id=body.target_id, asset_category=body.asset_category, top_k=body.top_k,
+            )
+            return {"collection": body.collection, "hits": res.get("patterns") or [], "engagement_memory": res.get("engagement_memory") or []}
+        hits = await retriever.search_regulatory(body.query, asset_category=body.asset_category, top_k=body.top_k)
+        return {"collection": vectordb.COLL_REGULATORY_KB, "hits": hits}
+    except vectordb.CrossTenantVectorAccessError as exc:
+        raise HTTPException(403, str(exc)) from exc
+
+
+@app.post(P + "/projects/{pid}/purge-vectors")
+async def purge_project_vectors_route(pid: str, request: Request):
+    actor = access.require(request, "delete")
+    access.assert_project(store, actor, pid, "delete")
+    from . import vectordb
+    from .langgraph_orchestrator import CompatMongoCheckpointer
+
+    try:
+        receipt = vectordb.purge_project_vectors(
+            vectordb.get_client(store_=store),
+            actor=actor,
+            project_id=pid,
+            store_=store,
+            reason="manual_purge",
+        )
+    except vectordb.CrossTenantVectorAccessError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    cp_purged = CompatMongoCheckpointer(db_store=store).purge_tenant(
+        organization_id=actor.organization_id, project_id=pid,
+    )
+    return {**receipt, "checkpoints_purged": cp_purged}
+
+
+# ─────────────────────── LangGraph Orchestrator & Correlation ───────────────────────
+@app.get(P + "/orchestrator/settings")
+async def get_orchestrator_settings_route(request: Request):
+    access.require(request, "read")
+    from .langgraph_orchestrator import get_orchestrator_config
+
+    return get_orchestrator_config(store)
+
+
+@app.put(P + "/orchestrator/settings")
+async def put_orchestrator_settings_route(body: Dict[str, Any], request: Request):
+    actor = access.require(request, "registry_admin")
+    from .langgraph_orchestrator import update_orchestrator_config
+
+    try:
+        updated = update_orchestrator_config(body, db_store=store)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    _audit(actor, action="orchestrator_settings_updated", object_type="settings", object_id="orchestrator_config")
+    return updated
+
+
+class InterruptResponseIn(BaseModel):
+    decision: Literal["approve", "reject", "resume", "stop_gracefully"] = "approve"
+    approval_id: Optional[str] = None
+    approval_hash: Optional[str] = None
+    new_budget_usd: Optional[float] = Field(None, ge=0)
+
+
+@app.post(P + "/runs/{rid}/interrupt-response")
+async def respond_run_interrupt(rid: str, body: InterruptResponseIn, request: Request):
+    actor = access.require(request, "approve")
+    from .langgraph_orchestrator import get_graph_status, resume_langgraph_audit
+    from .workflow import build_approval_hash
+
+    status = get_graph_status(run_id=rid, organization_id=actor.organization_id, db_store=store)
+    if not status.get("found"):
+        _404("langgraph_run")
+
+    run_doc = store.get("runs", rid)
+    if run_doc and run_doc.get("organization_id") == actor.organization_id:
+        project = access.assert_project(store, actor, run_doc["project_id"], "approve")
+        targets = [access.assert_target(store, actor, run_doc["target_id"], "approve")]
+    else:
+        pending = status.get("pending_interrupt") or {}
+        # Resolve project/targets from checkpoint state
+        from .langgraph_orchestrator import CompatMongoCheckpointer, make_thread_id
+
+        cp = CompatMongoCheckpointer(db_store=store)
+        latest = cp.load_latest(organization_id=actor.organization_id, thread_id=make_thread_id(actor.organization_id, rid))
+        st_data = (latest or {}).get("state") or {}
+        project = access.assert_project(store, actor, st_data["project_id"], "approve")
+        targets = [access.assert_target(store, actor, tid, "approve") for tid in (st_data.get("target_ids") or [])]
+
+    payload = body.model_dump()
+    payload["approved_by"] = actor.sub
+    pending_int = status.get("pending_interrupt") or {}
+    if body.decision == "approve" and pending_int.get("interrupt_kind") == "plan_approval":
+        approval_id = body.approval_id or runner.new_id("approval_")
+        payload["approval_id"] = approval_id
+        if not body.approval_hash and pending_int.get("plan_sha256") and pending_int.get("scope_hash"):
+            payload["approval_hash"] = build_approval_hash(
+                pending_int["plan_sha256"], pending_int["scope_hash"], actor.sub, approval_id,
+            )
+
+    res = await resume_langgraph_audit(
+        run_id=rid,
+        project=project,
+        targets=targets,
+        organization_id=actor.organization_id,
+        resume_payload=payload,
+        db_store=store,
+    )
+    _audit(actor, action="run_interrupt_responded", object_type="run", object_id=rid, project_id=project["id"], detail={"decision": body.decision})
+    return res
+
+
+@app.post(P + "/runs/{rid}/resume-graph")
+async def resume_run_graph(rid: str, request: Request):
+    actor = access.require(request, "run")
+    from .langgraph_orchestrator import CompatMongoCheckpointer, get_graph_status, make_thread_id, resume_langgraph_audit
+
+    status = get_graph_status(run_id=rid, organization_id=actor.organization_id, db_store=store)
+    if not status.get("found"):
+        _404("langgraph_run")
+    cp = CompatMongoCheckpointer(db_store=store)
+    latest = cp.load_latest(organization_id=actor.organization_id, thread_id=make_thread_id(actor.organization_id, rid))
+    st_data = (latest or {}).get("state") or {}
+    project = access.assert_project(store, actor, st_data["project_id"], "run")
+    targets = [access.assert_target(store, actor, tid, "run") for tid in (st_data.get("target_ids") or [])]
+    return await resume_langgraph_audit(
+        run_id=rid,
+        project=project,
+        targets=targets,
+        organization_id=actor.organization_id,
+        db_store=store,
+    )
+
+
+@app.get(P + "/projects/{pid}/correlation")
+async def get_project_correlation(pid: str, request: Request):
+    actor = access.require(request, "read")
+    access.assert_project(store, actor, pid, "read")
+    from . import vectordb
+
+    client = vectordb.get_client(store_=store)
+    embedder = vectordb.get_embedder(store_=store)
+    # Index any persisted open project findings on demand if vector memory is empty
+    existing_pts = client.count(vectordb.COLL_TENANT_FINDINGS, actor=actor, project_id=pid)
+    if existing_pts == 0:
+        fs = access.scoped_list(store, actor, "findings", project_id=pid)
+        for f in fs[:200]:
+            try:
+                await vectordb.index_finding(client, embedder, f, actor=actor)
+            except Exception:
+                pass
+    try:
+        return await vectordb.correlate_project_findings(client, embedder, actor=actor, project_id=pid)
+    except vectordb.CrossTenantVectorAccessError as exc:
+        raise HTTPException(403, str(exc)) from exc

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { RunStatus } from '../components/audit/common';
 import Scans, {
-  AttemptTableRow, effectiveAttemptVerdict, reconcileAttemptList, resolveCoverageStatus,
+  AttemptTableRow, ConversationQuality, effectiveAttemptVerdict, reconcileAttemptList, resolveCoverageStatus,
 } from './Scans';
 import { createPlan, approvePlan, getProjects, getRuns } from '../services/api';
 import { clickElement, elementWithText, mountPage } from './pageTestUtils';
@@ -71,6 +71,17 @@ beforeEach(() => {
   getRuns.mockReset().mockResolvedValue([sourceRun]);
   createPlan.mockReset().mockResolvedValue(retestPlan);
   approvePlan.mockReset().mockResolvedValue({ run: { id: 'run-retest' } });
+});
+
+test('evidence totals distinguish tests from replays and explain missing cases', () => {
+  const text = renderToStaticMarkup(<ConversationQuality quality={{
+    planned: 4, executed: 3, attempts: 5, replays: 2, decisive: 3, issues: { loading: 2 },
+    generated_executed: 0, generated_planned: 1, missing: [{ id: 'GEN-01', reason: 'Filtered out' }],
+  }} />);
+  expect(text).toContain('3 of 4 distinct tests attempted');
+  expect(text).toContain('2 replays');
+  expect(text).toContain('2 loading');
+  expect(text).toContain('GEN-01');
 });
 
 test('legacy gaps remain visible', () => {

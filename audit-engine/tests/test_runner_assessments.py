@@ -194,6 +194,121 @@ class ExternalAdapterRunnerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DiscoveryRunnerTests(unittest.IsolatedAsyncioTestCase):
+    def test_application_scopes_select_their_passive_assessments(self):
+        expected = {"chatbot": "chatbot_isolation", "rag": "rag_isolation", "agent": "agent_security"}
+        for kind in (*expected, "hybrid"):
+            with self.subTest(kind=kind):
+                target = {"type": kind, "connection": {"kind": "provider", "provider_id": "demo"},
+                          "context": {"hybrid_modules": list(expected)} if kind == "hybrid" else {}}
+                plan = discovery.discover(target)
+                selected = {m["module"] for m in plan["selected_modules"]}
+                wanted = set(expected.values()) if kind == "hybrid" else {expected[kind]}
+                self.assertEqual(selected.intersection(expected.values()), wanted)
+                self.assertFalse(plan["coverage"]["active_discovery_performed"])
+
+    async def test_protocol_coverage_requires_real_recorded_results(self):
+        for status, complete in [("pass", True), ("not_tested", False), ("info", False)]:
+            store = MemoryStore()
+            rc = make_context(store, target={"id": "m", "project_id": "project-1", "type": "mcp"})
+            rc.run["discovery_snapshot"] = discovery.discover(rc.target)
+            rc.inventory["legacy_modules"] = {"mcp": {"executed": True}}
+            rc.add_check({"check_id": "MCP-TEST", "title": "Recorded check", "status": status})
+            with patch.object(runner, "store", store):
+                await runner._run_approved_discovery(rc)
+            coverage = rc.inventory["discovery_assessments"]
+            self.assertEqual(coverage["handled_modules"], ["mcp"])
+            self.assertEqual(coverage["coverage_complete"], complete)
+
+    async def test_hub_snapshot_through_integrity_and_checklist(self):
+        import hashlib
+        import httpx
+        import struct
+        from engine import checklist
+        from engine.scanners import model_sources, model_files, checklist_scanner
+
+        header = b'{"one":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}'
+        weight = struct.pack("<Q", len(header)) + header + b"1"
+        digest = hashlib.sha256(weight).hexdigest()
+        commit = "c" * 40
+        requests = []
+
+        def serve(request):
+            requests.append(request.url.path)
+            if request.url.path.startswith("/api/"):
+                return httpx.Response(200, json={"sha": commit, "siblings": [
+                    {"rfilename": "weights/model.safetensors", "size": len(weight), "lfs": {"sha256": digest}},
+                    {"rfilename": "README.md", "size": 15},
+                ]})
+            return httpx.Response(200, content=weight if request.url.path.endswith("safetensors") else b"license: test\n")
+
+        target = {"id": "t-hub", "project_id": "project-1", "type": "model", "audit_mode": "white-box",
+                  "connection": {"kind": "huggingface", "hf_repo_id": "fixture/small", "hf_revision": "main"}}
+        matrix = checklist.checklist_readiness(target)
+        self.assertEqual(matrix["total_applicable"], 85)
+        self.assertEqual([row["id"] for row in matrix["controls"] if row["native_source"]], ["MOD-12"])
+        store = MemoryStore()
+        rc = make_context(store, target=target)
+        rc.attempts = []
+        rc.run["discovery_snapshot"] = discovery.discover(target)
+        rc.run["checklist_snapshot"] = matrix
+        rc.run["audit_mode"] = "white-box"
+        client = httpx.AsyncClient
+        with tempfile.TemporaryDirectory() as folder, patch.object(model_sources, "WORKSPACES_DIR", Path(folder)), \
+                patch.object(model_sources.httpx, "AsyncClient", side_effect=lambda **kw: client(
+                    transport=httpx.MockTransport(serve), **kw)), \
+                patch.object(model_files.roles, "is_configured", return_value=False), \
+                patch.object(model_files.skills_mgr, "get_model_audit_config", return_value={}), \
+                patch.object(runner, "store", store):
+            root = await model_sources.prepare_huggingface_source(target["connection"], target["id"], rc)
+            await model_files.run(rc, root)
+            rc.inventory["legacy_modules"] = {"model_files": {"executed": True}}
+            await runner._run_approved_discovery(rc)
+            await checklist_scanner.run(rc)
+        self.assertEqual(requests[0], "/api/models/fixture/small/revision/main")
+        self.assertEqual(len(requests), 3)
+        self.assertTrue(all(f"/resolve/{commit}/" in url for url in requests[1:]))
+        checks = {c["check_id"]: c for c in rc.check_results}
+        self.assertEqual(checks["MOD-MODELSCAN:NOT-APPLICABLE"]["status"], "not_applicable")
+        self.assertEqual(checks["MOD-12"]["status"], "pass")
+        self.assertTrue(checks["MOD-12"]["derived"])
+        self.assertEqual(checks["MOD-12"]["evidence"]["source_ids"], [checks["MOD-HF-INTEGRITY"]["id"]])
+        self.assertEqual(checks["MOD-13"]["status"], "not_tested")
+        self.assertEqual(rc.inventory["checklist_summary"]["totals"]["not_tested"], 84)
+        self.assertIn("model_files", rc.inventory["discovery_assessments"]["handled_modules"])
+        self.assertTrue(runner._has_assessment_gaps(rc, {}))
+
+    def test_no_integrity_pass_for_partial_or_mismatched_manifest(self):
+        from engine.scanners import model_files
+        rc = make_context(MemoryStore())
+        manifest = [{"file": "a.safetensors", "sha256": "a" * 64},
+                    {"file": "b.safetensors", "sha256": "b" * 64}]
+        rc.inventory["model_source"] = {"kind": "huggingface", "weight_manifest": manifest, "revision": "e" * 40}
+        model_files._record_weight_integrity(rc, manifest[:1])
+        self.assertEqual(rc.check_results[-1]["status"], "not_tested")
+        model_files._record_weight_integrity(rc, [{"file": "a.safetensors", "sha256": "d" * 64}])
+        self.assertEqual(rc.check_results[-1]["status"], "fail")
+        self.assertEqual(rc.check_results[-1]["evidence"]["mismatched"], ["a.safetensors"])
+        model_files._record_weight_integrity(rc, [])
+        self.assertEqual(rc.check_results[-1]["status"], "not_tested")
+
+    def test_all_asset_modes_keep_missing_evidence_visible(self):
+        from engine import checklist
+        from engine.assessment_diagnostics import module_input_gaps, plan_readiness
+        for kind in (*checklist.ALL_TARGETS, "hybrid"):
+            for mode in checklist.ALL_MODES:
+                with self.subTest(kind=kind, mode=mode):
+                    target = {"type": kind, "audit_mode": mode, "context": {}}
+                    matrix = checklist.checklist_readiness(target, planned_modules=[], tests=[])
+                    ready = plan_readiness(matrix)
+                    self.assertGreater(matrix["total_applicable"], 0)
+                    self.assertEqual(ready["possible_count"], 0)
+                    self.assertEqual(len(ready["missing"]), matrix["total_applicable"])
+        modules = {"architecture", "agent_security", "ai_api", "vector_db", "model_infrastructure",
+                   "chatbot_isolation", "rag_isolation"}
+        self.assertEqual(set(module_input_gaps({}, modules)), modules)
+        supplied = {"context": {"architecture": secure_architecture(), "ai_api": {"observed_responses": [{}]}}}
+        self.assertEqual(set(module_input_gaps(supplied, modules)), modules - {"architecture", "ai_api"})
+
     async def test_approved_snapshot_executes_once_and_persists_scoped_coverage(self):
         store = MemoryStore()
         target = {

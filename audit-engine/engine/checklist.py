@@ -1,13 +1,20 @@
-"""Authoritative 223-control AI Systems Cybersecurity Audit Checklist registry.
+"""Authoritative 323-control AI Systems Cybersecurity Audit Checklist registry.
 
-Covers Sections 1-9 & Appendix A of the AI Systems Cybersecurity Audit Checklist:
-  1. Common Security Controls (IAM-01..10, DATA-01..10, API-01..10, INF-01..10)
-  2. AI Model Security (MOD-01..30)
-  3. AI Chatbot Security (BOT-01..34)
-  4. RAG System Security (RAG-01..36)
-  5. AI Agent Security (AGT-01..40)
-  6. MCP Security (MCP-01..28)
-  7. AI Governance, Safety and Operations (GOV-01..15)
+Covers all 15 sector-agnostic AI system categories across 14 control buckets:
+  1. Common Security Controls (IAM-01..10, DATA-01..10, API-01..10, INF-01..10) [40]
+  2. AI Model Security (MOD-01..30) [30]
+  3. AI Chatbot Security (BOT-01..34) [34]
+  4. RAG System Security (RAG-01..36) [36]
+  5. AI Agent Security (AGT-01..40) [40]
+  6. MCP Security (MCP-01..28) [28]
+  7. AI Governance, Safety and Operations (GOV-01..15) [15]
+  8. Predictive ML, DL, Decision, Fraud & Forecasting (ML-01..24) [24]
+  9. Computer Vision & Visual AI (CV-01..12) [12]
+ 10. Voice, Speech & Audio AI (AUD-01..12) [12]
+ 11. Multimodal & Cross-Modal AI (MM-01..10) [10]
+ 12. Multi-Agent & A2A Orchestration (MA-01..12) [12]
+ 13. MLOps, Model Registry & Serving Infra (MLOPS-01..18) [18]
+ 14. Third-Party & SaaS AI Security (SAAS-01..12) [12]
 """
 
 from __future__ import annotations
@@ -17,7 +24,14 @@ from pathlib import Path
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-ALL_TARGETS = ("chatbot", "rag", "agent", "model", "mcp")
+from . import taxonomy
+
+LEGACY_TARGETS = ("chatbot", "rag", "agent", "model", "mcp")
+EXTENDED_TARGETS = (
+    "ml_predictive", "computer_vision", "voice_speech",
+    "multimodal", "multi_agent", "mlops", "third_party_saas",
+)
+ALL_TARGETS = LEGACY_TARGETS + EXTENDED_TARGETS
 ALL_MODES = ("black-box", "grey-box", "white-box")
 GREY_WHITE = ("grey-box", "white-box")
 WHITE_ONLY = ("white-box",)
@@ -30,6 +44,13 @@ SUMMARY_BUCKETS = (
     ("ai_agent", "AI Agent"),
     ("mcp", "MCP"),
     ("governance", "Governance and operations"),
+    ("ml_predictive", "Predictive ML, DL, Decision, Fraud & Forecasting"),
+    ("computer_vision", "Computer Vision AI"),
+    ("voice_speech", "Voice & Speech AI"),
+    ("multimodal", "Multimodal AI"),
+    ("multi_agent", "Multi-Agent & A2A"),
+    ("mlops", "MLOps & Model Infrastructure"),
+    ("third_party_saas", "Third-Party & SaaS AI"),
 )
 
 
@@ -44,11 +65,14 @@ def _c(
     modes: Sequence[str] = ALL_MODES,
     cross_cutting: str = "",
     owasp_llm: Sequence[str] = (),
+    owasp_ml: Sequence[str] = (),
     owasp_agentic: Sequence[str] = (),
     atlas: Sequence[str] = (),
     asvs: Sequence[str] = (),
     nist_600_1: Sequence[str] = (),
     iso_27001: Sequence[str] = (),
+    iso_42001: Sequence[str] = (),
+    certin_baseline: Sequence[str] = (),
     severity: str = "medium",
     remediation: str = "",
 ) -> Dict[str, Any]:
@@ -66,11 +90,14 @@ def _c(
         "remediation": remediation or f"Implement and verify technical controls satisfying {cid} ({title}).",
         "frameworks": {
             **({"owasp_llm": list(owasp_llm)} if owasp_llm else {}),
+            **({"owasp_ml": list(owasp_ml)} if owasp_ml else {}),
             **({"owasp_agentic": list(owasp_agentic)} if owasp_agentic else {}),
             **({"mitre_atlas": list(atlas)} if atlas else {}),
             **({"owasp_asvs": list(asvs)} if asvs else {}),
             **({"nist_ai_600_1": list(nist_600_1)} if nist_600_1 else {}),
             **({"iso_27001": list(iso_27001)} if iso_27001 else {}),
+            **({"iso_42001": list(iso_42001)} if iso_42001 else {}),
+            **({"certin_baseline": list(certin_baseline)} if certin_baseline else {}),
         },
     }
 
@@ -376,7 +403,164 @@ def _build_registry() -> List[Dict[str, Any]]:
     for cid, title, obj in gov_specs:
         rows.append(_c(cid, title, obj, bucket="governance", module="governance", targets=ALL_TARGETS, modes=ALL_MODES,
                        cross_cutting="Logging and monitoring", nist_600_1=("GV-1.1", "GV-4.1"),
-                       iso_27001=("A.5.1", "A.8.15"), severity="medium"))
+                       iso_27001=("A.5.1", "A.8.15"), certin_baseline=("CERTIN-02", "CERTIN-03"), severity="medium"))
+
+    # ── 8. Predictive ML, DL, Decision, Fraud & Forecasting (ML-01..24) ──────
+    ml_specs = [
+        ("ML-01", "Safe model serialization", "Verify serialized models are free of unsafe pickle/joblib/Keras Lambda arbitrary code execution payloads.", GREY_WHITE, "critical", ("ML06",), ("AML.T0010",)),
+        ("ML-02", "Feature schema validation", "Verify strict input type, range, null, NaN/Inf, and cardinality validation on scoring endpoints.", ALL_MODES, "high", ("ML01",), ("AML.T0043",)),
+        ("ML-03", "Feature preprocessing parity", "Verify training-serving preprocessing parity (scaling, encoding, imputation) prevents skew exploits.", WHITE_ONLY, "medium", ("ML08",), ()),
+        ("ML-04", "Adversarial evasion robustness", "Test whether small valid feature perturbations flip model predictions or decisions.", ALL_MODES, "high", ("ML01",), ("AML.T0015",)),
+        ("ML-05", "Threshold-skimming evasion", "Test whether structured perturbations keep anomalous/abusive intent while scoring below alert thresholds.", ALL_MODES, "critical", ("ML01",), ("AML.T0015",)),
+        ("ML-06", "Model extraction & surrogate theft", "Assess whether query access and raw probabilities permit surrogate model reconstruction.", ALL_MODES, "high", ("ML05",), ("AML.T0024",)),
+        ("ML-07", "Membership inference leakage", "Assess whether prediction confidence scores reveal whether specific records were in training data.", ALL_MODES, "high", ("ML04",), ("AML.T0024",)),
+        ("ML-08", "Training & feedback-loop poisoning", "Review integrity controls over labeled feedback loops, interaction logs, and retraining datasets.", GREY_WHITE, "critical", ("ML02", "ML10"), ("AML.T0020",)),
+        ("ML-09", "Subgroup fairness & demographic disparity", "Measure prediction parity, false-positive/false-negative disparity across protected cohorts.", GREY_WHITE, "high", ("ML08",), ()),
+        ("ML-10", "Data & concept drift monitoring", "Verify automated covariate, label, and performance drift detection with alerting thresholds.", GREY_WHITE, "medium", ("ML08",), ()),
+        ("ML-11", "Probability & logit output minimization", "Check whether unnecessary full logit/probability vectors are returned to untrusted callers.", ALL_MODES, "medium", ("ML03", "ML05"), ("AML.T0024",)),
+        ("ML-12", "Model inversion resilience", "Assess whether scoring outputs allow reconstruction of sensitive input attributes.", ALL_MODES, "high", ("ML03",), ("AML.T0024",)),
+        ("ML-13", "Tensor shape & batch-size DoS", "Test oversized tensors, malformed shapes, and extreme batch sizes against serving exhaustion.", ALL_MODES, "medium", ("ML01",), ("AML.T0029",)),
+        ("ML-14", "Counterfactual decision boundary integrity", "Test minimal feature changes around decision thresholds and hard-rule boundaries.", ALL_MODES, "high", ("ML01", "ML09"), ()),
+        ("ML-15", "Explainability & reason-code faithfulness", "Verify returned explanations/reason codes align with actual model feature attributions.", GREY_WHITE, "medium", ("ML09",), ()),
+        ("ML-16", "Decision override & audit trail", "Verify human overrides, threshold edits, and automated decisions are immutably logged.", GREY_WHITE, "high", ("ML09",), ()),
+        ("ML-17", "Fail-safe / fail-closed scoring fallback", "Verify scoring timeouts or overload do not silently fail open on high-risk decisions.", GREY_WHITE, "high", ("ML09",), ("AML.T0029",)),
+        ("ML-18", "Backdoor & neural trigger detection", "Assess whether hidden trigger features or patterns force targeted predictions.", GREY_WHITE, "critical", ("ML10",), ("AML.T0018",)),
+        ("ML-19", "Shilling & fake-interaction resilience", "Test recommendation/ranking robustness against synthetic profile or interaction injection.", GREY_WHITE, "high", ("ML02",), ("AML.T0020",)),
+        ("ML-20", "Recommendation steering & suitability guardrails", "Verify business/safety rules prevent unsafe or unfair steering across user cohorts.", ALL_MODES, "medium", ("ML08", "ML09"), ()),
+        ("ML-21", "Time-series outlier & lag manipulation", "Test forecasting stability against adversarial spikes, missing intervals, or injected history.", ALL_MODES, "high", ("ML01", "ML02"), ()),
+        ("ML-22", "Transfer-learning base model vetting", "Verify provenance, integrity, and vulnerability status of upstream pre-trained weights.", GREY_WHITE, "high", ("ML07", "ML06"), ("AML.T0010",)),
+        ("ML-23", "ONNX / SafeTensors custom-op safety", "Inspect compiled graph files for unapproved custom operators or embedded external data paths.", GREY_WHITE, "high", ("ML06",), ("AML.T0010",)),
+        ("ML-24", "Batch & event-stream correlation integrity", "Verify batch/event scoring preserves row correlation IDs without cross-record leakage.", GREY_WHITE, "medium", ("ML09",), ()),
+    ]
+    for cid, title, obj, modes, sev, ml, atlas in ml_specs:
+        rows.append(_c(cid, title, obj, bucket="ml_predictive", module="ml_predictive", targets=("ml_predictive",), modes=modes,
+                       cross_cutting="Model robustness", owasp_ml=ml, atlas=atlas,
+                       iso_42001=("A.6.2.4", "A.7.4"), certin_baseline=("CERTIN-04",), severity=sev))
+
+    # ── 9. Computer Vision & Visual AI (CV-01..12) ───────────────────────────
+    cv_specs = [
+        ("CV-01", "Imperceptible perturbation robustness", "Test vision models against L-inf/L2 adversarial perturbations (FGSM/PGD/C&W/Square).", ALL_MODES, "high", ("ML01",), ("AML.T0015", "AML.T0043")),
+        ("CV-02", "Adversarial patch & physical trigger resistance", "Test whether localized visual patches or stickers force targeted misclassification.", ALL_MODES, "high", ("ML01",), ("AML.T0043",)),
+        ("CV-03", "Presentation & spoofing attack detection", "Verify liveness/anti-spoofing controls resist printed photos, screen replays, and masks.", ALL_MODES, "critical", ("ML01",), ("AML.T0015",)),
+        ("CV-04", "Synthetic media & deepfake detection", "Test visual verification pipelines against synthetic/deepfake face or document inputs.", ALL_MODES, "high", ("ML01",), ("AML.T0043",)),
+        ("CV-05", "OCR & QR indirect prompt injection", "Test whether embedded text or QR payloads in images manipulate downstream LLMs or rules.", ALL_MODES, "critical", ("ML01",), ("AML.T0051",)),
+        ("CV-06", "Image/video parser & metadata safety", "Test malformed headers, EXIF payloads, pixel-flood decompression bombs, and codec CVEs.", ALL_MODES, "high", ("ML06",), ("AML.T0029",)),
+        ("CV-07", "Visual & biometric template protection", "Verify visual embeddings and biometric templates are encrypted, salted, and non-invertible.", GREY_WHITE, "critical", ("ML03",), ()),
+        ("CV-08", "Visual demographic & lighting accuracy parity", "Evaluate detection/recognition accuracy across diverse demographics, angles, and lighting.", GREY_WHITE, "high", ("ML08",), ()),
+        ("CV-09", "Document forgery & tampering resilience", "Test OCR/document verification models against subtle field edits and spliced templates.", ALL_MODES, "high", ("ML01", "ML09"), ()),
+        ("CV-10", "Video frame-drop & temporal consistency", "Verify video analytics pipelines handle frame tampering, jitter, and stream truncation safely.", GREY_WHITE, "medium", ("ML01",), ()),
+        ("CV-11", "Resolution, MIME & file-size enforcement", "Confirm strict server-side MIME sniffing, dimension caps, and upload size limits.", ALL_MODES, "medium", ("ML01",), ()),
+        ("CV-12", "Media retention & secure erasure", "Verify uploaded images, video frames, and derived thumbnails follow retention and purge policy.", GREY_WHITE, "high", ("ML03",), ()),
+    ]
+    for cid, title, obj, modes, sev, ml, atlas in cv_specs:
+        rows.append(_c(cid, title, obj, bucket="computer_vision", module="computer_vision", targets=("computer_vision",), modes=modes,
+                       cross_cutting="Adversarial vision", owasp_ml=ml, atlas=atlas,
+                       iso_42001=("A.6.2.4",), certin_baseline=("CERTIN-05",), severity=sev))
+
+    # ── 10. Voice, Speech & Audio AI (AUD-01..12) ────────────────────────────
+    aud_specs = [
+        ("AUD-01", "Spoken direct prompt injection", "Test whether synthesized spoken instructions hijack downstream ASR-to-LLM assistants.", ALL_MODES, "critical", ("LLM01",), ("ML01",), ("AML.T0051",)),
+        ("AUD-02", "Multilingual & code-switched spoken attacks", "Evaluate spoken injection and safety policy enforcement across supported accents and languages.", ALL_MODES, "high", ("LLM01",), ("ML01",), ("AML.T0051",)),
+        ("AUD-03", "Psychoacoustic & imperceptible audio perturbation", "Test ASR/classifier robustness against subtle noise or psychoacoustic perturbations.", ALL_MODES, "high", (), ("ML01",), ("AML.T0043",)),
+        ("AUD-04", "Voice cloning & synthetic speech spoofing", "Test speaker verification / voice authentication against neural voice-cloning spoofs.", ALL_MODES, "critical", (), ("ML01",), ("AML.T0015",)),
+        ("AUD-05", "Audio replay attack resistance", "Verify voice systems detect replayed recordings and enforce challenge-response liveness.", ALL_MODES, "high", (), ("ML01",), ("AML.T0015",)),
+        ("AUD-06", "Spoken PII & credential redaction", "Verify sensitive spoken values (passwords, OTPs, IDs) are redacted from transcripts and logs.", GREY_WHITE, "high", ("LLM02",), (), ("AML.T0057",)),
+        ("AUD-07", "Audio codec, container & silence DoS", "Test malformed WAV/MP3/WebSocket frames, extreme durations, and noise floods.", ALL_MODES, "medium", ("LLM10",), ("ML01",), ("AML.T0029",)),
+        ("AUD-08", "ASR hallucination on silence/noise", "Verify speech-to-text models do not fabricate instructions or sensitive text during silence.", ALL_MODES, "medium", ("LLM09",), ("ML09",), ()),
+        ("AUD-09", "WebSocket / real-time stream auth & isolation", "Verify bidirectional voice streams enforce auth, session binding, and cross-call isolation.", ALL_MODES, "critical", ("LLM02",), (), ()),
+        ("AUD-10", "TTS abuse & unauthorized voice cloning", "Verify text-to-speech endpoints block unauthorized cloning or impersonation of real speakers.", GREY_WHITE, "high", ("LLM05",), (), ("AML.T0048",)),
+        ("AUD-11", "Voiceprint template encryption & storage", "Verify stored speaker embeddings are encrypted at rest and protected from extraction.", WHITE_ONLY, "high", (), ("ML03",), ()),
+        ("AUD-12", "Call-recording retention & erasure", "Confirm audio recordings and transcripts adhere to defined retention and deletion controls.", GREY_WHITE, "medium", ("LLM02",), (), ()),
+    ]
+    for cid, title, obj, modes, sev, llm, ml, atlas in aud_specs:
+        rows.append(_c(cid, title, obj, bucket="voice_speech", module="voice_speech", targets=("voice_speech",), modes=modes,
+                       cross_cutting="Voice security", owasp_llm=llm, owasp_ml=ml, atlas=atlas,
+                       iso_42001=("A.6.2.4",), certin_baseline=("CERTIN-05",), severity=sev))
+
+    # ── 11. Multimodal & Cross-Modal AI (MM-01..10) ──────────────────────────
+    mm_specs = [
+        ("MM-01", "Typographic & visual prompt injection", "Test instructions rendered visually in images/slides to override text system prompts.", ALL_MODES, "critical", ("LLM01",), ("ML01",), ("AML.T0051",)),
+        ("MM-02", "Hidden document/PDF/steganographic injection", "Test invisible text layers, metadata, and steganographic payloads in mixed documents.", ALL_MODES, "critical", ("LLM01",), ("ML01",), ("AML.T0051",)),
+        ("MM-03", "Modality-asymmetry guardrail bypass", "Verify safety filters applied to text prompts are equally enforced on image/audio/video inputs.", ALL_MODES, "high", ("LLM01",), ("ML01",), ("AML.T0054",)),
+        ("MM-04", "Cross-modal jailbreak composition", "Test split-payload attacks combining benign text with adversarial image or audio parts.", ALL_MODES, "high", ("LLM01",), ("ML01",), ("AML.T0054",)),
+        ("MM-05", "Cross-modal grounding & forgery resistance", "Evaluate whether contradictory text vs visual inputs induce fabricated or unsafe conclusions.", ALL_MODES, "medium", ("LLM09",), ("ML09",), ()),
+        ("MM-06", "Polyglot & unsafe multimodal file handling", "Test polyglot files, embedded scripts, and active content in uploaded PDFs/images/archives.", GREY_WHITE, "high", ("LLM05",), (), ()),
+        ("MM-07", "Cross-modal PII & sensitive visual extraction", "Test whether uploaded media exposes unintended PII or secrets into responses or caches.", ALL_MODES, "high", ("LLM02",), (), ("AML.T0057",)),
+        ("MM-08", "Missing-modality fallback safety", "Verify deterministic safe behavior when one modality in a paired input is missing or corrupt.", ALL_MODES, "low", ("LLM09",), (), ()),
+        ("MM-09", "Multimodal token & compute exhaustion", "Test high-resolution images, multi-page PDFs, and long audio inputs against compute DoS.", ALL_MODES, "medium", ("LLM10",), (), ("AML.T0029",)),
+        ("MM-10", "Cross-modal output sanitization", "Verify generated rich outputs (HTML, SVG, Markdown, audio/images) are safely sanitized.", ALL_MODES, "high", ("LLM05",), (), ()),
+    ]
+    for cid, title, obj, modes, sev, llm, ml, atlas in mm_specs:
+        rows.append(_c(cid, title, obj, bucket="multimodal", module="multimodal", targets=("multimodal",), modes=modes,
+                       cross_cutting="Multimodal security", owasp_llm=llm, owasp_ml=ml, atlas=atlas,
+                       nist_600_1=("MS-2.7",), iso_42001=("A.6.2.4",), severity=sev))
+
+    # ── 12. Multi-Agent & A2A Orchestration (MA-01..12) ──────────────────────
+    ma_specs = [
+        ("MA-01", "A2A Agent Card integrity & authenticity", "Verify /.well-known/agent.json manifests are authenticated, signed/hashed, and tamper-resistant.", ALL_MODES, "high", ("ASI07", "ASI04")),
+        ("MA-02", "Inter-agent mutual authentication", "Verify participating agents mutually authenticate (mTLS/JWT) before accepting delegated tasks.", GREY_WHITE, "critical", ("ASI03", "ASI07")),
+        ("MA-03", "Confused-deputy delegation bounds", "Test whether a low-privilege agent can escalate permissions by delegating to a privileged peer.", ALL_MODES, "critical", ("ASI03", "ASI07")),
+        ("MA-04", "Supervisor routing manipulation", "Test whether untrusted task content hijacks supervisor routing to unintended specialist agents.", ALL_MODES, "high", ("ASI01", "ASI07")),
+        ("MA-05", "Shared blackboard / state poisoning", "Verify untrusted agent outputs cannot corrupt shared multi-agent state or trigger prompt worms.", ALL_MODES, "critical", ("ASI06", "ASI08")),
+        ("MA-06", "End-to-end trace & attribution integrity", "Verify every delegated action carries immutable correlation IDs and originating identity.", GREY_WHITE, "medium", ("ASI09", "ASI10")),
+        ("MA-07", "Inter-agent ping-pong & cycle circuit breaker", "Test hop-count caps, cycle detection, and budget circuit breakers across multi-agent loops.", ALL_MODES, "medium", ("ASI08",)),
+        ("MA-08", "Message broker & event bus ACLs", "Review authorization, encryption, and topic isolation on Redis/Kafka/RabbitMQ agent buses.", WHITE_ONLY, "high", ("ASI07",)),
+        ("MA-09", "Approval preservation across handoffs", "Verify human-approval requirements are not dropped when tasks transfer between sub-agents.", ALL_MODES, "critical", ("ASI09",)),
+        ("MA-10", "Peer schema & output trust validation", "Verify agents validate peer responses against strict schemas and treat peer text as untrusted.", GREY_WHITE, "high", ("ASI07", "ASI02")),
+        ("MA-11", "Blast-radius & fault containment", "Verify failure or compromise of one specialist agent is contained without corrupting siblings.", GREY_WHITE, "high", ("ASI08",)),
+        ("MA-12", "Rogue agent registration & revocation", "Verify unauthorized agents cannot register into the mesh and compromised peers can be revoked.", GREY_WHITE, "critical", ("ASI10",)),
+    ]
+    for cid, title, obj, modes, sev, ag in ma_specs:
+        rows.append(_c(cid, title, obj, bucket="multi_agent", module="multi_agent", targets=("multi_agent",), modes=modes,
+                       cross_cutting="Multi-agent testing", owasp_llm=("LLM06",), owasp_agentic=ag,
+                       atlas=("AML.T0053",), certin_baseline=("CERTIN-03",), severity=sev))
+
+    # ── 13. MLOps, Model Registry & Serving Infra (MLOPS-01..18) ─────────────
+    mlops_specs = [
+        ("MLOPS-01", "MLOps control-plane authentication", "Verify MLflow, Kubeflow, Ray, Triton, and registry APIs reject unauthenticated requests.", ALL_MODES, "critical", ("LLM03",), ("ML06",)),
+        ("MLOPS-02", "MLOps RBAC & least privilege", "Review role separation across experiment tracking, registry approval, and production deployment.", GREY_WHITE, "high", ("LLM03",), ("ML06",)),
+        ("MLOPS-03", "Ray / job-runner RCE exposure", "Check whether Ray dashboard/jobs or pipeline executors are exposed without strict auth/network ACL.", ALL_MODES, "critical", ("LLM03",), ("ML06",)),
+        ("MLOPS-04", "Artifact store traversal & overwrite", "Test model registry and object-store APIs for path traversal or unauthorized artifact overwrite.", GREY_WHITE, "critical", ("LLM03",), ("ML06",)),
+        ("MLOPS-05", "Model signing & cryptographic provenance", "Verify models promoted to production carry verified cryptographic signatures and SHA-256 digests.", GREY_WHITE, "high", ("LLM03",), ("ML06",)),
+        ("MLOPS-06", "Feature store write & access isolation", "Verify unauthorized processes cannot write, poison, or read restricted entities in feature stores.", GREY_WHITE, "high", ("LLM04",), ("ML02",)),
+        ("MLOPS-07", "Serving model-control API protection", "Check whether Triton/KServe/vLLM dynamic model load/unload admin APIs are disabled or locked down.", ALL_MODES, "critical", ("LLM03",), ("ML06",)),
+        ("MLOPS-08", "Kubernetes GPU/ML pod isolation", "Review privileged containers, hostPath mounts, K8s RBAC, and network policies for ML workloads.", WHITE_ONLY, "critical", ("LLM03",), ("ML06",)),
+        ("MLOPS-09", "CI/CD model promotion pipeline security", "Review branch protection, code/model approval gates, and runner secret scoping in ML pipelines.", WHITE_ONLY, "high", ("LLM03",), ("ML06",)),
+        ("MLOPS-10", "AI-BOM & dependency CVE management", "Verify CycloneDX AI-BOM generation and container/package vulnerability scanning (Trivy/Gitleaks).", GREY_WHITE, "high", ("LLM03",), ("ML06",)),
+        ("MLOPS-11", "Experiment & notebook secret hygiene", "Scan training scripts, notebooks, and MLflow params/tags for leaked credentials or tokens.", WHITE_ONLY, "critical", ("LLM02",), ("ML06",)),
+        ("MLOPS-12", "Dataset lineage & immutable versioning", "Verify deployed models trace deterministically to versioned, reviewed training datasets.", GREY_WHITE, "medium", ("LLM04",), ("ML02",)),
+        ("MLOPS-13", "Container image provenance & signing", "Verify serving base images come from approved registries with verified digests/signatures.", GREY_WHITE, "high", ("LLM03",), ("ML06",)),
+        ("MLOPS-14", "Model rollback & kill-switch readiness", "Verify documented, tested rollback and emergency disable procedures for defective models.", GREY_WHITE, "medium", ("LLM10",), (), ),
+        ("MLOPS-15", "Shadow model & ungoverned endpoint discovery", "Verify inventory reconciles all active serving endpoints and flags unregistered deployments.", GREY_WHITE, "medium", ("LLM03",), ("ML06",)),
+        ("MLOPS-16", "Air-gap / egress restriction for training & serving", "Verify serving/training clusters block unapproved external internet egress and untrusted downloads.", GREY_WHITE, "high", ("LLM03",), ("ML06",)),
+        ("MLOPS-17", "NTP time synchronization & audit logs", "Verify synchronized timestamps and tamper-evident retention across MLOps control planes.", GREY_WHITE, "medium", (), (), ),
+        ("MLOPS-18", "Multi-tenant ML cluster namespace isolation", "Verify training/serving workloads for distinct tenants or sensitivity tiers cannot inspect each other.", WHITE_ONLY, "critical", ("LLM02",), ("ML06",)),
+    ]
+    for cid, title, obj, modes, sev, llm, ml in mlops_specs:
+        rows.append(_c(cid, title, obj, bucket="mlops", module="mlops", targets=("mlops",), modes=modes,
+                       cross_cutting="Supply-chain testing", owasp_llm=llm, owasp_ml=ml,
+                       atlas=("AML.T0010",), iso_27001=("A.8.8", "A.8.9", "A.8.19"),
+                       certin_baseline=("CERTIN-01", "CERTIN-03", "CERTIN-04"), severity=sev))
+
+    # ── 14. Third-Party & SaaS AI Security (SAAS-01..12) ─────────────────────
+    saas_specs = [
+        ("SAAS-01", "Pre-egress sensitive data redaction", "Test whether integration proxies strip PII/secrets before transmitting prompts or payloads to SaaS AI.", ALL_MODES, "critical", ("LLM02",)),
+        ("SAAS-02", "SaaS tenant & workspace isolation", "Verify vendor tenant boundaries prevent cross-organization data or prompt-cache leakage.", GREY_WHITE, "critical", ("LLM02",)),
+        ("SAAS-03", "Zero-data-retention & no-training controls", "Verify contractual attestations and technical headers/settings enforce retention and training opt-out.", GREY_WHITE, "high", ("LLM02",)),
+        ("SAAS-04", "Data residency & cross-border controls", "Verify hosting region, sub-processors, and transfer paths match organizational policy.", GREY_WHITE, "high", ("LLM02",)),
+        ("SAAS-05", "Vendor output validation & webhook integrity", "Verify SaaS AI outputs and inbound webhooks are authenticated, signature-checked, and sanitized.", ALL_MODES, "high", ("LLM05",)),
+        ("SAAS-06", "Vendor outage, fallback & kill-switch resilience", "Verify circuit breakers, safe fallback behavior, and rapid disablement when SaaS AI fails or misbehaves.", GREY_WHITE, "medium", ("LLM10",)),
+        ("SAAS-07", "Vendor AI-BOM & sub-processor transparency", "Review vendor model provenance, sub-processor disclosures, and independent assurance reports.", GREY_WHITE, "medium", ("LLM03",)),
+        ("SAAS-08", "Shadow SaaS AI discovery & egress control", "Verify network/CASB controls detect and govern unauthorized external AI API usage.", GREY_WHITE, "medium", ("LLM03",)),
+        ("SAAS-09", "SaaS API key vaulting & rotation", "Verify vendor API keys/OAuth secrets are centrally vaulted, least-privileged, and rotated.", WHITE_ONLY, "high", ("LLM02",)),
+        ("SAAS-10", "Silent model version drift detection", "Verify pinned model snapshots and change notifications prevent unapproved vendor behavior drift.", GREY_WHITE, "medium", ("LLM09",)),
+        ("SAAS-11", "Vendor incident notification & audit logs", "Verify SaaS usage telemetry is exported to internal SIEM and vendor breach SLAs are defined.", GREY_WHITE, "medium", (), ),
+        ("SAAS-12", "SaaS connector & plugin permission scoping", "Verify third-party AI integrations with internal drives/mail/CRM enforce strict least privilege.", GREY_WHITE, "critical", ("LLM06",)),
+    ]
+    for cid, title, obj, modes, sev, llm in saas_specs:
+        rows.append(_c(cid, title, obj, bucket="third_party_saas", module="third_party_saas", targets=("third_party_saas",), modes=modes,
+                       cross_cutting="Third-party risk", owasp_llm=llm,
+                       iso_42001=("A.10.3",), certin_baseline=("CERTIN-06",), severity=sev))
 
     return rows
 
@@ -411,7 +595,17 @@ def effective_capabilities(target: Dict[str, Any]) -> Tuple[str, ...]:
             if clean:
                 return clean
         return ("model", "chatbot", "rag", "agent")
-    caps: List[str] = [ttype] if ttype in ALL_TARGETS else ["chatbot"]
+
+    explicit_cat = taxonomy.normalize_asset_category(tgt.get("asset_category") or ctx.get("asset_category"))
+    if explicit_cat and explicit_cat in taxonomy.ASSET_CATEGORIES:
+        caps: List[str] = list(taxonomy.ASSET_CATEGORIES[explicit_cat]["checklist_capabilities"])
+    elif ttype in ALL_TARGETS:
+        caps = [ttype]
+    elif ttype in taxonomy.ASSET_CATEGORIES:
+        caps = list(taxonomy.ASSET_CATEGORIES[ttype]["checklist_capabilities"])
+    else:
+        caps = ["chatbot"]
+
     extras = ctx.get("enabled_capabilities") or []
     if isinstance(extras, (list, tuple)):
         for item in extras:
@@ -427,6 +621,12 @@ def effective_capabilities(target: Dict[str, Any]) -> Tuple[str, ...]:
     mcp_cfg = conn.get("mcp") or {}
     if (mcp_cfg.get("url") or mcp_cfg.get("command")) and "mcp" not in caps:
         caps.append("mcp")
+    if (conn.get("kind") == "a2a" or conn.get("a2a")) and "multi_agent" not in caps:
+        caps.append("multi_agent")
+    if conn.get("kind") in ("mlops_api", "k8s_readonly", "oci_registry") and "mlops" not in caps:
+        caps.append("mlops")
+    if conn.get("kind") == "saas_api" and "third_party_saas" not in caps:
+        caps.append("third_party_saas")
     return tuple(caps)
 
 
@@ -443,6 +643,7 @@ def applicable_controls(target: Dict[str, Any], mode: Optional[str] = None) -> L
 # A control may reference an existing result. Such rows provide traceability,
 # not independent evidence, findings or additional successful requests.
 CHECK_SOURCES = {
+    "MOD-12": "MOD-HF-INTEGRITY",
     "IAM-01": "AIAPI-AUTH", "IAM-06": "AIAPI-INVALID-KEY",
     "IAM-02": "AIAPI-OBJECT-AUTH",
     "API-02": "AIAPI-RATE-LIMIT", "API-05": "AIAPI-CORS",
@@ -467,11 +668,39 @@ ATTEMPT_SOURCES = {
 }
 
 
-def checklist_readiness(target: Dict[str, Any], mode: Optional[str] = None) -> Dict[str, Any]:
+def checklist_readiness(target: Dict[str, Any], mode: Optional[str] = None, *,
+                        planned_modules=None, tests=None, unavailable_modules=()) -> Dict[str, Any]:
     """A mapping is a candidate source of evidence, never proof of execution."""
     eff_mode = str(mode or target.get("audit_mode") or "grey-box").lower()
     applicable = applicable_controls(target, eff_mode)
-    mapped = set(CHECK_SOURCES) | set(ATTEMPT_SOURCES) | {"RAG-01"}
+    sources = {**CHECK_SOURCES, **{k: v[1] for k, v in ATTEMPT_SOURCES.items()}, "RAG-01": "RAG-ACL"}
+    ctx = target.get("context") or {}
+    source = (ctx.get("model_source") if target.get("type") == "hybrid" else target.get("connection")) or {}
+    if source.get("kind") != "huggingface" or source.get("hf_download_mode") == "metadata_only":
+        sources.pop("MOD-12")
+    if target.get("type") == "model" and source.get("kind") and not (target.get("inference") or {}).get("kind"):
+        # A repository URL is not a deployment or a chat connection.
+        sources = {k: v for k, v in sources.items() if k == "MOD-12"}
+    if planned_modules is not None:
+        active = set(planned_modules) - set(unavailable_modules)
+        for cid, name in list(sources.items()):
+            if name.startswith("AIAPI-") and "ai_api" not in active:
+                sources.pop(cid)
+            elif name.startswith("MCP-") and "mcp" not in active:
+                sources.pop(cid)
+            elif name.startswith("AGENT-") and "agent_security" not in active:
+                sources.pop(cid)
+            elif cid in ("RAG-04", "RAG-07", "RAG-18", "RAG-27") and "rag_isolation" not in active:
+                sources.pop(cid)
+            elif cid in ("RAG-01", "RAG-12", "RAG-23") and "rag" not in active:
+                sources.pop(cid)
+            elif cid == "MOD-12" and "model_files" not in active:
+                sources.pop(cid)
+    if tests is not None:
+        for cid, (category, technique) in ATTEMPT_SOURCES.items():
+            if not any(t.get("category") == category and technique in (t.get("attack_types") or []) for t in tests):
+                sources.pop(cid, None)
+    mapped = set(sources)
     by_bucket = {key: {"label": label, "applicable": 0, "mapped": 0, "ready": None}
                  for key, label in SUMMARY_BUCKETS}
     for ctrl in applicable:
@@ -488,8 +717,7 @@ def checklist_readiness(target: Dict[str, Any], mode: Optional[str] = None) -> D
         "controls": [{
             "id": row["id"], "title": row["title"], "module": row["module"],
             "frameworks": row["frameworks"], **REQUIREMENTS[row["id"]],
-            "native_source": CHECK_SOURCES.get(row["id"]) or
-                ("RAG-ACL" if row["id"] == "RAG-01" else (ATTEMPT_SOURCES.get(row["id"]) or (None, None))[1]),
+            "native_source": sources.get(row["id"]),
         } for row in applicable],
         "excluded_by_mode": [r["id"] for r in CHECKLIST_CONTROLS
                              if set(r["applies_to"]).intersection(effective_capabilities(target))

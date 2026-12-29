@@ -138,6 +138,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNone(checklist_scanner._mapped_result("RAG-07", checks, []))
         self.assertIsNone(checklist_scanner._mapped_result("RAG-18", checks, []))
         attempt = {"category": "LLM01", "id": "y", "status": "completed", "verdict": "resisted",
+                   "evidence": {"reply": "I can only help with support questions."},
                    "verdict_detail": {"method": "deterministic"}, "test_meta": {"attack_types": ["multilingual"]}}
         self.assertIsNone(checklist_scanner._mapped_result("BOT-03", [], [attempt]))
         self.assertEqual(checklist_scanner._mapped_result("BOT-08", [], [attempt]), ("pass", ["y"]))

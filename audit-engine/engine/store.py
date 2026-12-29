@@ -24,6 +24,8 @@ TABLES = (
     "skills", "tools", "agents", "plans", "audit_log", "custom_tests",
     "agent_runs", "tool_invocations", "workflow_jobs", "frameworks", "controls",
     "discoveries", "remediation_tasks",
+    "langgraph_checkpoints", "langgraph_checkpoint_writes",
+    "encryption_keys", "intake_artifacts", "kb_documents",
 )
 INDEXED = (
     "project_id", "target_id", "run_id", "organization_id", "plan_id",
@@ -52,6 +54,11 @@ FILTERABLE = {
     "controls": frozenset(("id", "organization_id", "framework_id", "status")),
     "discoveries": frozenset(("id", "project_id", "target_id", "run_id", "plan_id", "organization_id", "status")),
     "remediation_tasks": frozenset(("id", "project_id", "target_id", "run_id", "finding_id", "organization_id", "status")),
+    "langgraph_checkpoints": frozenset(("id", "organization_id", "project_id", "run_id", "thread_id")),
+    "langgraph_checkpoint_writes": frozenset(("id", "organization_id", "thread_id")),
+    "encryption_keys": frozenset(("id", "organization_id", "project_id", "status")),
+    "intake_artifacts": frozenset(("id", "organization_id", "project_id", "target_id", "kind")),
+    "kb_documents": frozenset(("id", "organization_id", "project_id", "collection", "status")),
 }
 ACTIVE_RUN_STATUSES = frozenset(("queued", "running", "paused"))
 TERMINAL_RUN_STATUSES = frozenset(("completed", "incomplete", "completed_with_gaps", "failed", "cancelled", "interrupted"))
@@ -288,6 +295,26 @@ class Store:
             "remediation_tasks": [
                 IndexModel([("created_at", DESCENDING)], name="ix_remediation_tasks_created"),
                 IndexModel([("project_id", ASCENDING), ("created_at", DESCENDING)], name="ix_remediation_tasks_project"),
+            ],
+            "langgraph_checkpoints": [
+                IndexModel([("created_at", DESCENDING)], name="ix_lg_cp_created"),
+                IndexModel([("thread_id", ASCENDING), ("created_at", DESCENDING)], name="ix_lg_cp_thread"),
+            ],
+            "langgraph_checkpoint_writes": [
+                IndexModel([("created_at", DESCENDING)], name="ix_lg_writes_created"),
+                IndexModel([("thread_id", ASCENDING), ("created_at", DESCENDING)], name="ix_lg_writes_thread"),
+            ],
+            "encryption_keys": [
+                IndexModel([("created_at", DESCENDING)], name="ix_enc_keys_created"),
+                IndexModel([("project_id", ASCENDING)], name="ix_enc_keys_project"),
+            ],
+            "intake_artifacts": [
+                IndexModel([("created_at", DESCENDING)], name="ix_intake_art_created"),
+                IndexModel([("target_id", ASCENDING), ("created_at", DESCENDING)], name="ix_intake_art_target"),
+            ],
+            "kb_documents": [
+                IndexModel([("created_at", DESCENDING)], name="ix_kb_docs_created"),
+                IndexModel([("collection", ASCENDING), ("created_at", DESCENDING)], name="ix_kb_docs_collection"),
             ],
         }
         for table in TABLES:

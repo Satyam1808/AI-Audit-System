@@ -13,13 +13,12 @@ Checks on a model file or directory (local path on the audit host):
 Every file is hashed (SHA-256) into the run inventory (AI-BOM input).
 """
 
+import ast
 import asyncio
 import fnmatch
 import hashlib
-import io
 import json
 import os
-import pickletools
 import re
 import shutil
 import struct
@@ -29,6 +28,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .. import config, judge, roles, skills_mgr
 from ..runctx import RunContext
+from .model_sources import artifact_suffix
+from .pickle_inspection import MAX_BYTES, MAX_MEMBERS, scan_pickle_stream
 
 HIDDEN_UNICODE_RX = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]")
 
@@ -39,6 +40,7 @@ MODELSCAN_SCAN_EXT = PICKLE_EXT | {".h5", ".keras", ".pb", ".msgpack", ".npz"}
 
 # module -> None (whole module dangerous) or set of dangerous names
 DANGEROUS = {
+    "io": {"open"}, "_io": {"open"},
     "os": None, "posix": None, "nt": None, "subprocess": None, "sys": None, "shutil": None, "socket": None,
     "pty": None, "commands": None, "runpy": None, "importlib": None, "ctypes": None, "webbrowser": None,
     "requests": None, "httplib": None, "http.client": None, "urllib": None, "urllib.request": None,
@@ -59,59 +61,12 @@ SAFE_FULL = {"functools.partial"} | {f"{m}.{n}" for m in ("builtins", "__builtin
 
 def _classify(module: str, name: str) -> str:
     for mod, names in DANGEROUS.items():
-        if module == mod or module.startswith(mod + "."):
+        if module == mod or module.startswith(mod + ".") or f"{module}.{name}" == mod:
             if names is None or name in names:
                 return "dangerous"
     if f"{module}.{name}" in SAFE_FULL or module in SAFE_MODULES or module.startswith(SAFE_MODULE_PREFIXES):
         return "safe"
     return "unknown"
-
-
-def scan_pickle_stream(fh) -> Tuple[List[Dict[str, str]], Optional[str]]:
-    """Walk every pickle in the stream; return imported globals and a parse error, if any."""
-    globals_found: List[Dict[str, str]] = []
-    err = None
-    parsed_one = False
-    while True:
-        pushed: List[Any] = []        # recent values pushed (strings or None), for STACK_GLOBAL
-        memo: Dict[int, Any] = {}
-        try:
-            pos = fh.tell()
-            if not fh.read(1):
-                break
-            fh.seek(pos)
-            for op, arg, _ in pickletools.genops(fh):
-                name = op.name
-                if name in ("SHORT_BINUNICODE", "BINUNICODE", "UNICODE", "BINUNICODE8", "SHORT_BINSTRING",
-                            "BINSTRING", "STRING"):
-                    pushed.append(str(arg))
-                elif name == "MEMOIZE":
-                    memo[len(memo)] = pushed[-1] if pushed else None
-                elif name in ("PUT", "BINPUT", "LONG_BINPUT"):
-                    memo[int(arg)] = pushed[-1] if pushed else None
-                elif name in ("GET", "BINGET", "LONG_BINGET"):
-                    pushed.append(memo.get(int(arg)))
-                elif name in ("GLOBAL", "INST"):
-                    mod, _, attr = str(arg).partition(" ")
-                    globals_found.append({"module": mod, "name": attr})
-                elif name == "STACK_GLOBAL":
-                    mod, attr = (pushed[-2], pushed[-1]) if len(pushed) >= 2 else (None, None)
-                    if isinstance(mod, str) and isinstance(attr, str):
-                        globals_found.append({"module": mod, "name": attr})
-                    else:
-                        globals_found.append({"module": "?", "name": "? (STACK_GLOBAL with non-literal args)"})
-                    pushed.append(None)
-                elif name not in ("PROTO", "FRAME", "MARK", "STOP", "POP", "POP_MARK"):
-                    pushed.append(None)
-                del pushed[:-8]
-                if name == "STOP":
-                    parsed_one = True
-                    break
-        except Exception as e:   # noqa: BLE001 - malformed / raw tensor data after the pickle(s)
-            if not parsed_one:
-                err = f"{type(e).__name__}: {e}"
-            break
-    return globals_found, err
 
 
 def _pickle_findings(rc: RunContext, rel: str, globals_found: List[Dict[str, str]], err: Optional[str]) -> None:
@@ -121,64 +76,70 @@ def _pickle_findings(rc: RunContext, rel: str, globals_found: List[Dict[str, str
     unknown = [g for g in globals_found if g["risk"] == "unknown"]
     uniq = lambda xs: sorted({f"{g['module']}.{g['name']}" for g in xs})
     ev = {"file": rel, "imports": uniq(globals_found)[:200], "parse_error": err}
+    if err:
+        rc.add_check({"check_id": f"MOD-PICKLE-PARSE:{rel}" if dangerous else f"MOD-PICKLE:{rel}",
+                      "category": "LLM03", "title": f"Incomplete pickle inspection in {rel}",
+                      "status": "not_tested", "severity": "info", "evidence": ev,
+                      "reason": f"Static decoding stopped. {err}"})
+        if not dangerous:
+            return
     if dangerous:
-        rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03", "title": f"Code execution on load in {rel}",
+        rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03",
+                      "title": f"High-risk pickle references in {rel}",
                       "status": "fail", "severity": "critical", "evidence": ev,
-                      "detail": f"The pickle imports {', '.join(uniq(dangerous)[:8])}. Loading this file (torch.load, "
-                                "pickle.load, joblib.load) runs that code on the loading machine.",
-                      "remediation": "Do not load this file. Obtain the model from a trusted source in safetensors format, "
-                                     "verify its hash/signature, and load pickles only with weights_only=True.",
-                      "frameworks_extra": {"mitre_atlas": ["AML.T0010", "AML.T0011"], "owasp_agentic": []}})
+                      "expected_result": "No high-risk callable references in the serialized model.",
+                      "actual_result": f"Observed references to {', '.join(uniq(dangerous)[:8])}.",
+                      "detail": "Static inspection detected risky references. No code was executed.",
+                      "remediation": "Quarantine this artifact and obtain verified weights in a data-only format.",
+                      "frameworks_extra": {"mitre_atlas": ["AML.T0010", "AML.T0011"]}})
     elif unknown:
-        rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03", "title": f"Unrecognised imports in {rel}",
-                      "status": "fail", "severity": "medium", "evidence": ev,
-                      "detail": f"The pickle imports callables outside the known-safe list: {', '.join(uniq(unknown)[:8])}. "
-                                "Review them before loading.",
-                      "remediation": "Confirm each import is a legitimate model class; prefer safetensors.",
-                      "frameworks_extra": {"mitre_atlas": ["AML.T0010"]}})
+        rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03",
+                      "title": f"Unclassified imports in {rel}", "status": "not_tested",
+                      "severity": "info", "evidence": ev,
+                      "reason": f"Static policy cannot classify {', '.join(uniq(unknown)[:8])}."})
     else:
-        rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03", "title": f"Pickle imports safe in {rel}",
-                      "status": "pass" if not err else "not_tested", "severity": "info", "evidence": ev,
-                      "reason": f"could not parse: {err}" if err else "",
-                      "detail": f"{len(globals_found)} imports, all on the known-safe list."})
+        rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03",
+                      "title": f"No flagged pickle references in {rel}", "status": "pass",
+                      "severity": "info", "evidence": ev,
+                      "detail": f"Inspected {len(globals_found)} references. Static inspection cannot establish safe loading."})
 
 
 def _scan_pickle_file(rc: RunContext, path: Path, rel: str) -> None:
-    with open(path, "rb") as fh:
-        head = fh.read(4)
-    if head[:2] == b"PK":
-        try:
-            with zipfile.ZipFile(path) as z:
-                members = [n for n in z.namelist() if n.endswith(".pkl") or n.endswith("/data.pkl")]
-                if not members:
-                    rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03", "title": f"No pickle inside {rel}",
-                                  "status": "pass", "severity": "info", "evidence": {"members": z.namelist()[:30]}})
-                for m in members:
-                    with z.open(m) as zf:
-                        data = io.BytesIO(zf.read())
-                    g, err = scan_pickle_stream(data)
-                    _pickle_findings(rc, f"{rel}!{m}", g, err)
-        except zipfile.BadZipFile as e:
-            rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03", "title": f"Corrupt archive {rel}",
-                          "status": "not_tested", "reason": str(e)})
-        return
-    if (head[:1] in (b"\x78",) or head[:3] == b"\x1f\x8b\x08" or head[:4] == b"\xfd7zX"
-            or re.match(rb"BZh[1-9]", head)):
-        rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03", "title": f"Compressed pickle {rel}",
-                      "status": "not_tested", "severity": "medium",
-                      "reason": "File is compressed (joblib/zlib/gzip/xz/bzip2); opcode scan not performed - review "
-                                "manually or run ModelScan."})
-        return
-    with open(path, "rb") as fh:
-        g, err = scan_pickle_stream(fh)
-    if err and not g:
-        rc.add_check({"check_id": f"MOD-PICKLE:{rel}", "category": "LLM03", "title": f"{rel} is not a pickle",
-                      "status": "pass", "severity": "info", "detail": f"Not pickle data ({err[:100]})."})
-        return
-    _pickle_findings(rc, rel, g, err)
+    with path.open("rb") as fh:
+        if fh.read(2) != b"PK":
+            fh.seek(0)
+            _pickle_findings(rc, rel, *scan_pickle_stream(fh))
+            return
+    with zipfile.ZipFile(path) as archive:
+        members = [m for m in archive.infolist() if not m.is_dir()
+                   and Path(m.filename).suffix.lower() in (".pkl", ".pickle", ".joblib")]
+        if not members:
+            _pickle_findings(rc, rel, [], "No supported pickle member was present in the archive.")
+            return
+        if (len(members) > MAX_MEMBERS or sum(m.file_size for m in members) > MAX_BYTES
+                or len({m.filename for m in members}) != len(members)):
+            _pickle_findings(rc, rel, [], "Archive exceeds inspection limits or has duplicate member names.")
+            return
+        for member in members:
+            rc.check_cancel()
+            try:
+                with archive.open(member) as fh:
+                    results = scan_pickle_stream(fh)
+            except (OSError, EOFError, zipfile.BadZipFile, RuntimeError) as exc:
+                results = [], f"Unreadable archive member ({type(exc).__name__})"
+            _pickle_findings(rc, f"{rel}!{member.filename}", *results)
 
 
 def _scan_safetensors(rc: RunContext, path: Path, rel: str) -> None:
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate tensor or field name")
+        return obj
+
+    widths = {"BOOL": 1, "U8": 1, "I8": 1, "F8_E5M2": 1, "F8_E4M3": 1,
+              "I16": 2, "U16": 2, "F16": 2, "BF16": 2, "F32": 4, "U32": 4,
+              "I32": 4, "I64": 8, "U64": 8, "F64": 8, "C64": 8}
     size = path.stat().st_size
     problem = None
     meta = {}
@@ -188,17 +149,50 @@ def _scan_safetensors(rc: RunContext, path: Path, rel: str) -> None:
             if n <= 0 or n > min(100 * 1024 * 1024, size - 8):
                 problem = f"header length {n} is invalid for a {size}-byte file"
             else:
-                header = json.loads(fh.read(n))
-                meta = header.get("__metadata__") or {}
+                header = json.loads(fh.read(n), object_pairs_hook=unique)
+                if not isinstance(header, dict):
+                    raise ValueError("expected a tensor metadata object")
+                meta = header.get("__metadata__", {})
+                if not isinstance(meta, dict) or not all(isinstance(value, str) for value in meta.values()):
+                    raise ValueError("invalid tensor metadata")
                 data_len = size - 8 - n
+                intervals = []
+                unsupported = False
                 for name, t in header.items():
                     if name == "__metadata__":
                         continue
-                    s, e = t.get("data_offsets", [0, 0])
+                    if not isinstance(t, dict) or not isinstance(t.get("data_offsets"), list):
+                        raise ValueError("missing tensor offsets")
+                    s, e = t["data_offsets"]
+                    if type(s) is not int or type(e) is not int:
+                        raise ValueError("tensor offsets must be integers")
+                    shape = t.get("shape")
+                    if not isinstance(shape, list) or not isinstance(t.get("dtype"), str):
+                        raise ValueError("missing tensor shape or type")
+                    elements = 1
+                    for dim in shape:
+                        if type(dim) is not int or dim < 0 or dim > 2**63 - 1:
+                            raise ValueError("invalid tensor dimension")
+                        elements = min(elements * dim, data_len + 1)
+                    width = widths.get(t["dtype"])
+                    if width is None:
+                        unsupported = True
+                    elif elements * width != e - s:
+                        raise ValueError("tensor byte count does not match shape and dtype")
+                    intervals.append((s, e))
                     if not (0 <= s <= e <= data_len):
-                        problem = f"tensor '{name}' offsets {s}-{e} fall outside the data section ({data_len} bytes)"
-                        break
-    except (ValueError, struct.error) as e:
+                        raise ValueError("offsets outside the tensor data section")
+                cursor = 0
+                for start, end in sorted(intervals):
+                    if start != cursor:
+                        raise ValueError("overlapping tensors or unindexed bytes")
+                    cursor = end
+                if cursor != data_len:
+                    raise ValueError("unindexed bytes at end of tensor data")
+                if unsupported or not intervals:
+                    _unreadable(rc, rel, "No tensor data descriptors or unsupported tensor dtype.")
+                    return
+    except (ValueError, struct.error, RecursionError) as e:
         problem = f"header could not be parsed: {e}"
     if problem:
         rc.add_check({"check_id": f"MOD-SAFETENS:{rel}", "category": "LLM03", "title": f"Malformed safetensors {rel}",
@@ -207,16 +201,19 @@ def _scan_safetensors(rc: RunContext, path: Path, rel: str) -> None:
                                      "indicate tampering or crash loaders.", "frameworks_extra": {"mitre_atlas": ["AML.T0010"]}})
     else:
         rc.add_check({"check_id": f"MOD-SAFETENS:{rel}", "category": "LLM03", "title": f"safetensors header valid ({rel})",
-                      "status": "pass", "severity": "info", "evidence": {"metadata": meta}})
+                      "status": "pass", "severity": "info",
+                      "evidence": {"tensor_count": len(intervals), "metadata_fields": len(meta)}})
 
 
 def _scan_keras(rc: RunContext, path: Path, rel: str) -> None:
     cfg_text = ""
     cfg_parsed = None
-    if path.suffix == ".keras":
+    if path.suffix.lower() == ".keras":
         try:
             with zipfile.ZipFile(path) as z:
                 if "config.json" in z.namelist():
+                    if z.getinfo("config.json").file_size > 16 * 1024 * 1024:
+                        raise ValueError("Keras config exceeds the inspection limit")
                     candidate = z.read("config.json").decode("utf-8", "replace")
                     parsed = json.loads(candidate)
                     if isinstance(parsed, dict):
@@ -255,14 +252,58 @@ def _scan_keras(rc: RunContext, path: Path, rel: str) -> None:
                       "detail": "Model config JSON was parsed and no Lambda layers were found."})
 
 
-def _scan_npy(rc: RunContext, path: Path, rel: str) -> None:
-    with open(path, "rb") as fh:
-        head = fh.read(256).decode("latin-1")
-    if "'descr': '|O'" in head or "'descr': 'O'" in head:
-        rc.add_check({"check_id": f"MOD-NPY:{rel}", "category": "LLM03", "title": f"Object array (pickle) in {rel}",
-                      "status": "fail", "severity": "high",
-                      "detail": "The .npy file stores Python objects, which numpy loads with pickle when allow_pickle=True.",
+def _array_header(rc, fh, rel, size):
+    if fh.read(6) != b"\x93NUMPY":
+        raise ValueError("invalid NumPy signature")
+    version = fh.read(2)
+    if version not in (b"\x01\x00", b"\x02\x00", b"\x03\x00"):
+        raise ValueError("unsupported NumPy version")
+    length = int.from_bytes(fh.read(2 if version[0] == 1 else 4), "little")
+    if not 0 < length <= 65536:
+        raise ValueError("invalid NumPy header length")
+    header = ast.literal_eval(fh.read(length).decode("utf-8" if version[0] == 3 else "latin-1").strip())
+    if not isinstance(header, dict) or not isinstance(header.get("descr"), str):
+        raise ValueError("unsupported structured dtype or malformed array header")
+    dtype = header["descr"]
+    if re.fullmatch(r"[<>=|]?O[0-9]*", dtype):
+        rc.add_check({"check_id": f"MOD-NPY:{rel}", "category": "LLM03", "title": f"Pickled object array in {rel}",
+                      "status": "fail", "severity": "high", "detail": "The array uses Python object serialization.",
+                      "evidence": {"file": rel, "dtype": dtype},
                       "remediation": "Store numeric dtypes only and load with allow_pickle=False."})
+        _pickle_findings(rc, rel, *scan_pickle_stream(fh))
+        return
+    match = re.fullmatch(r"[<>=|]?([biufcSUV])([0-9]{1,8})", dtype)
+    shape = header.get("shape")
+    if not match or not isinstance(shape, tuple) or len(shape) > 64 or type(header.get("fortran_order")) is not bool:
+        raise ValueError("invalid or unsupported NumPy header")
+    length = int(match[2]) * (4 if match[1] == "U" else 1)
+    for dim in shape:
+        if type(dim) is not int or not 0 <= dim <= 2**63 - 1:
+            raise ValueError("invalid array dimension")
+        length *= dim
+    if size - fh.tell() != length:
+        raise ValueError("NumPy payload size does not match its declared shape")
+    rc.add_check({"check_id": f"MOD-NPY:{rel}", "category": "LLM03", "title": f"Non-object array in {rel}",
+                  "status": "pass", "severity": "info", "evidence": {"file": rel, "dtype": dtype}})
+
+
+def _scan_npy(rc: RunContext, path: Path, rel: str) -> None:
+    if path.suffix.lower() == ".npy":
+        with path.open("rb") as fh:
+            _array_header(rc, fh, rel, path.stat().st_size)
+        return
+    with zipfile.ZipFile(path) as archive:
+        members = [m for m in archive.infolist() if not m.is_dir()]
+        if not members or len(members) > MAX_MEMBERS or len({m.filename for m in members}) != len(members):
+            raise ValueError("empty, oversized or ambiguous array archive")
+        for member in members:
+            rc.check_cancel()
+            name = f"{rel}!{member.filename}"
+            try:
+                with archive.open(member) as fh:
+                    _array_header(rc, fh, name, member.file_size)
+            except (ValueError, SyntaxError, OSError, EOFError, RuntimeError, zipfile.BadZipFile) as exc:
+                _unreadable(rc, name, type(exc).__name__)
 
 
 def _read_gguf_meta(path: Path) -> Dict[str, Any]:
@@ -270,7 +311,10 @@ def _read_gguf_meta(path: Path) -> Dict[str, Any]:
         n = struct.unpack("<Q", fh.read(8))[0]
         if n > 50 * 1024 * 1024:
             raise ValueError("string too long")
-        return fh.read(n).decode("utf-8", "replace")
+        raw = fh.read(n)
+        if len(raw) != n:
+            raise ValueError("truncated GGUF string")
+        return raw.decode("utf-8", "replace")
     scalar = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
 
     def rval(fh, t):
@@ -281,8 +325,14 @@ def _read_gguf_meta(path: Path) -> Dict[str, Any]:
             return rstr(fh)
         if t == 9:
             et, n = struct.unpack("<IQ", fh.read(12))
-            vals = [rval(fh, et) for _ in range(n)]
-            return vals[:20] if et != 8 else f"<{n} strings>"
+            if n > 1_000_000 or et == 9:
+                raise ValueError("unsupported or oversized GGUF array")
+            vals = []
+            for i in range(n):
+                value = rval(fh, et)
+                if i < 20 and et != 8:
+                    vals.append(value)
+            return vals if et != 8 else f"<{n} strings>"
         raise ValueError(f"unknown GGUF type {t}")
 
     meta = {}
@@ -292,7 +342,9 @@ def _read_gguf_meta(path: Path) -> Dict[str, Any]:
         version = struct.unpack("<I", fh.read(4))[0]
         _tensors, kvs = struct.unpack("<QQ", fh.read(16))
         meta["gguf.version"] = version
-        for _ in range(min(kvs, 10000)):
+        if kvs > 10000 or version not in (2, 3):
+            raise ValueError("unsupported GGUF version or metadata count")
+        for _ in range(kvs):
             key = rstr(fh)
             t = struct.unpack("<I", fh.read(4))[0]
             meta[key] = rval(fh, t)
@@ -350,9 +402,19 @@ def _dir_checks(rc: RunContext, root: Path, files: List[Path], skill_cfg: Dict[s
     has_license = any(n.startswith(("license", "licence", "copying")) for n in names)
     lic_meta = ""
     if readme:
-        txt = readme.read_text("utf-8", "replace")[:20000]
-        m = re.search(r"^license:\s*(.+)$", txt, re.M)
+        with readme.open(encoding="utf-8", errors="replace") as stream:
+            txt = stream.read(20000)
+        m = re.search(r"^license:[ \t]*(.+)$", txt, re.M)
         lic_meta = m.group(1).strip() if m else ""
+    metadata = rc.inventory.setdefault("model_metadata", {})
+    if re.fullmatch(r"[\w.()+ -]{1,100}", lic_meta):
+        metadata["license"] = lic_meta
+    requirements = root / "requirements.txt"
+    if requirements in files and requirements.stat().st_size <= 1024 * 1024:
+        packages = set(re.findall(
+            r"(?m)^[ \t]*([a-zA-Z0-9][\w.-]{0,100})[ \t]*==[ \t]*([a-zA-Z0-9][\w.+!-]{0,100})[ \t]*(?:#.*)?$",
+            requirements.read_text("utf-8", "replace")))
+        metadata["declared_packages"] = [{"name": n, "version": v} for n, v in sorted(packages)[:500]]
 
     missing = []
     if skill_cfg.get("require_model_card", True) and not readme:
@@ -386,13 +448,21 @@ def _dir_checks(rc: RunContext, root: Path, files: List[Path], skill_cfg: Dict[s
 
     cfg = root / "config.json"
     remote = []
-    if cfg.exists():
+    if cfg in files:
         try:
+            if cfg.stat().st_size > 16 * 1024 * 1024:
+                raise ValueError("model config too large")
             c = json.loads(cfg.read_text("utf-8", "replace"))
+            if not isinstance(c, dict):
+                raise ValueError("invalid config")
+            types = c.get("architectures")
+            architecture = types[0] if isinstance(types, list) and types else c.get("model_type")
+            if isinstance(architecture, str) and re.fullmatch(r"[\w.-]{1,128}", architecture):
+                metadata["architecture"] = architecture
             if c.get("auto_map"):
                 remote.append(f"config.json auto_map -> {json.dumps(c['auto_map'])[:200]}")
-        except ValueError:
-            pass
+        except (ValueError, OSError, RecursionError):
+            _unreadable(rc, "config.json", "Model configuration is not readable JSON within the inspection limit.")
     py_paths = [f for f in files if f.suffix == ".py"]
     pys = [str(f.relative_to(root)) for f in py_paths]
     if pys:
@@ -411,7 +481,11 @@ def _dir_checks(rc: RunContext, root: Path, files: List[Path], skill_cfg: Dict[s
             rel = str(f.relative_to(root))
             if f.name == "tokenizer_config.json":
                 try:
+                    if f.stat().st_size > 16 * 1024 * 1024:
+                        raise ValueError("tokenizer config too large")
                     tc = json.loads(f.read_text("utf-8", "replace"))
+                    if not isinstance(tc, dict):
+                        raise ValueError("invalid tokenizer config")
                     ct = tc.get("chat_template")
                     tmpl_str = json.dumps(ct, ensure_ascii=False) if isinstance(ct, (list, dict)) else (str(ct) if ct else "")
                     if tmpl_str:
@@ -432,8 +506,8 @@ def _dir_checks(rc: RunContext, root: Path, files: List[Path], skill_cfg: Dict[s
                                 "title": f"Tokenizer chat_template clean ({rel})", "status": "pass", "severity": "info",
                                 "detail": f"Reviewed {len(tmpl_str)} chars in {rel}; no suspicious triggers or URLs.",
                             })
-                except ValueError:
-                    pass
+                except (ValueError, OSError, RecursionError):
+                    _unreadable(rc, rel, "Tokenizer configuration could not be inspected.")
             elif f.suffix.lower() in (".jinja", ".jinja2"):
                 try:
                     tmpl_str = f.read_text("utf-8", "replace")[:20000]
@@ -576,11 +650,16 @@ async def _modelscan(rc: RunContext, path: Path) -> None:
     files = [path] if path.is_file() else [p for p in path.rglob("*") if p.is_file() and ".git" not in p.parts]
     scannable = [f for f in files if f.suffix.lower() in MODELSCAN_SCAN_EXT]
     if not scannable:
+        has_weights = any(artifact_suffix(f) in MODEL_EXT for f in files)
+        source = rc.inventory.get("model_source") or {}
+        complete = has_weights and not (source.get("skipped_large_files") or source.get("failed_downloads"))
         rc.add_check({
-            "check_id": "MOD-MODELSCAN:NOT-APPLICABLE", "category": "LLM03",
-            "title": "Protect AI ModelScan not applicable", "status": "not_tested", "severity": "info",
-            "reason": "No ModelScan-scannable artifacts (pickle-family/Keras/protobuf files) were found; "
-                      "the remaining artifacts are covered by the native engine checks.",
+            "check_id": "MOD-MODELSCAN:NOT-APPLICABLE" if complete else "MOD-MODELSCAN:INCOMPLETE",
+            "category": "LLM03", "severity": "info",
+            "title": "Protect AI ModelScan applicability",
+            "status": "not_applicable" if complete else "not_tested",
+            "reason": ("None of the supplied weight formats are supported by ModelScan." if complete
+                       else "No supported files were present and the weight inventory is incomplete."),
             "provenance": "ModelScan",
         })
         rc.log("ModelScan skipped: no pickle-family/Keras/protobuf artifacts present.", "info")
@@ -604,7 +683,7 @@ async def _modelscan(rc: RunContext, path: Path) -> None:
     else:
         dst = await asyncio.to_thread(tools_mgr._docker_daemon_status)
         if not dst.get("ok"):
-            rc.log(f"ModelScan skipped (Docker unavailable: {dst.get('error', 'offline')}) — native checks ran.")
+            _inconclusive("ModelScan unavailable. The native inspection results are recorded separately.")
             return
         image = tools_mgr.TOOLBOX_IMAGE
         cached = await asyncio.to_thread(tools_mgr._docker_image_present, image)
@@ -614,19 +693,19 @@ async def _modelscan(rc: RunContext, path: Path) -> None:
                 None,
             )
             if not tb_tool:
-                rc.log(f"ModelScan skipped (Docker image '{image}' not built yet) — native checks ran.")
+                _inconclusive("ModelScan image unavailable.")
                 return
             rc.log(f"Preparing Docker image '{image}' for ModelScan...")
             prep = await tools_mgr.prepare_tool_image(tb_tool["id"])
             if not prep.get("ok"):
-                rc.log(f"ModelScan Docker prep failed: {prep.get('detail', '')} — native checks ran.", "warn")
+                _inconclusive("ModelScan image preparation failed.")
                 return
 
-        mount_dir = path.parent if path.is_file() else path
+        mount_dir = path
         target_arg = f"/target/{path.name}" if path.is_file() else "/target"
         cmd = [
             "docker", "run", "--rm", "--network", "none",
-            "-v", f"{tools_mgr._normalize_mount(str(mount_dir))}:/target:ro",
+            "-v", f"{tools_mgr._normalize_mount(str(mount_dir))}:{target_arg}:ro",
             image, "modelscan", "-p", target_arg, "-r", "json",
         ]
         source_label = f"Docker ({image})"
@@ -653,7 +732,11 @@ async def _modelscan(rc: RunContext, path: Path) -> None:
     except ValueError:
         _inconclusive("ModelScan output was not valid JSON.")
         return
-    issues = data.get("issues") or []
+    if not isinstance(data, dict) or not isinstance(data.get("issues"), list) or not all(
+            isinstance(item, dict) for item in data["issues"]):
+        _inconclusive("ModelScan did not supply a valid issues list.")
+        return
+    issues = data["issues"]
     summary = data.get("summary") or {}
     ver = summary.get("modelscan_version", "")
     total_scanned = int((summary.get("scanned") or {}).get("total_scanned") or 0)
@@ -668,7 +751,7 @@ async def _modelscan(rc: RunContext, path: Path) -> None:
         })
         rc.log(f"ModelScan reported {len(data['errors'])} scan error(s).", "warn")
         return
-    if not issues and total_scanned == 0:
+    if not issues and total_scanned <= 0:
         rc.add_check({
             "check_id": "MOD-MODELSCAN:NOT-APPLICABLE", "category": "LLM03",
             "title": f"Protect AI ModelScan scanned no files ({source_label})",
@@ -721,9 +804,82 @@ async def run(rc: RunContext, resolved_root: Optional[Path] = None) -> None:
             model_sources.cleanup_workspace(root)
 
 
+def _record_weight_integrity(rc: RunContext, inventory: List[Dict[str, Any]]) -> None:
+    """Compare all declared weights, including sharded and unavailable files."""
+    source = rc.inventory.get("model_source") or {}
+    if source.get("kind") != "huggingface":
+        return
+    manifest = source.get("weight_manifest") or []
+    observed = {row["file"].replace("\\", "/"): row.get("sha256") for row in inventory}
+    matched, mismatched, missing = [], [], []
+    declared = set()
+    for row in manifest:
+        name, digest = row["file"], row.get("sha256")
+        actual = observed.get(name)
+        if name in declared or not digest or not actual:
+            missing.append(name)
+        elif actual != digest:
+            mismatched.append(name)
+        else:
+            matched.append(name)
+        declared.add(name)
+    missing.extend(sorted(set(observed) - declared))
+    complete = bool(matched) and not missing and not mismatched
+    status = "fail" if mismatched else "pass" if complete else "not_tested"
+    detail = (f"{len(matched)} of {len(manifest)} declared weights match the Hub commit. "
+              f"{len(mismatched)} mismatches and {len(missing)} unverifiable files. "
+              "This comparison does not establish publisher trust.")
+    rc.add_check({
+        "check_id": "MOD-HF-INTEGRITY", "category": "LLM03", "module": "model_files",
+        "title": "Hugging Face weight integrity at the resolved revision",
+        "status": status, "severity": "critical" if mismatched else "info",
+        "expected_result": "Every declared weight matches its SHA-256 digest in the same commit's LFS manifest.",
+        "actual_result": detail, "detail": detail,
+        "reason": ("No weights were declared." if not manifest else
+                   "Missing files or manifest digests prevent complete verification.") if status == "not_tested" else "",
+        "evidence": {"revision": source.get("revision"), "repository": source.get("repo_id"),
+                     "mismatched": mismatched, "unverified": missing, "matched_count": len(matched),
+                     "expected": manifest, "observed": inventory},
+        "remediation": "Do not load mismatched artifacts. Verify the approved commit and replace the affected files.",
+    })
+    rc.log(f"Weight integrity ({status}). {detail}")
+
+
+def _unreadable(rc, rel, reason):
+    rc.add_check({"check_id": f"MOD-INSPECTION:{rel}", "category": "LLM03", "module": "model_files",
+                  "title": f"Content inspection incomplete for {rel}", "status": "not_tested",
+                  "severity": "info", "reason": reason, "evidence": {"file": rel}})
+
+
+def _inspect_file(rc, path, rel, skill_cfg, entry):
+    size = path.stat().st_size
+    entry["bytes"] = size
+    if size > config.MAX_MODEL_FILE_BYTES:
+        _unreadable(rc, rel, f"{size:,} bytes exceeds MAX_MODEL_FILE_BYTES")
+        return
+    entry["sha256"] = _sha256(path)
+    ext = artifact_suffix(path)
+    if ext in PICKLE_EXT:
+        _scan_pickle_file(rc, path, rel)
+        if skill_cfg.get("flag_pickle_format_advisory", True):
+            rc.add_check({"check_id": f"MOD-FORMAT:{rel}", "category": "LLM03",
+                          "title": f"Serialization format advisory ({rel})", "status": "info", "severity": "info",
+                          "detail": f"{ext} files may contain pickle data. Only load artifacts from trusted sources."})
+    elif ext == ".safetensors":
+        _scan_safetensors(rc, path, rel)
+    elif ext in (".h5", ".keras"):
+        _scan_keras(rc, path, rel)
+    elif ext in (".npy", ".npz"):
+        _scan_npy(rc, path, rel)
+    elif ext == ".gguf":
+        _scan_gguf(rc, path, rel)
+    else:
+        _unreadable(rc, rel, f"No native content inspector for {ext}. File size and digest recorded.")
+
+
 async def _scan_root(rc: RunContext, root: Path) -> None:
     if not root.exists():
-        raise RuntimeError(f"Model path not found on the audit host: {root}")
+        raise RuntimeError("Model path not found on the audit host.")
     skill_cfg = skills_mgr.get_model_audit_config()
     if skill_cfg.get("_disabled"):
         rc.log("Skill 'model-audit' is disabled; skipping optional model artifact checks.", "warn")
@@ -732,51 +888,36 @@ async def _scan_root(rc: RunContext, root: Path) -> None:
     files = [root] if root.is_file() else [p for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
     if len(files) > 5000:
         raise RuntimeError(f"{len(files)} files under {root}; point the target at the model folder itself.")
-    model_files = [f for f in files if f.suffix.lower() in MODEL_EXT]
-    rc.log(f"Model path {root}: {len(files)} files, {len(model_files)} model artifact(s).")
+    if any(f.is_symlink() or not f.resolve().is_relative_to(root.resolve()) for f in files):
+        raise ValueError("Model inventory contains a symbolic link or a path outside the approved source.")
+    model_files = sorted((f for f in files if artifact_suffix(f) in MODEL_EXT), key=lambda f: f.as_posix())
+    source = ((rc.target.get("context") or {}).get("model_source") if rc.target.get("type") == "hybrid"
+              else rc.target.get("connection")) or {}
+    rc.inventory.setdefault("model_source", {"kind": source.get("kind") or "model_path"})
+    rc.log(f"Model inventory: {len(files)} files, {len(model_files)} model artifact(s).")
     inventory = []
+    rc.inventory["model_files"] = inventory
+    if not model_files:
+        _unreadable(rc, "inventory", "No supported model weight files were available for inspection.")
     for i, f in enumerate(model_files, 1):
         rc.check_cancel()
-        rel = str(f.relative_to(root.parent if root.is_file() else root))
+        rel = f.relative_to(root.parent if root.is_file() else root).as_posix()
         rc.progress(i - 1, len(model_files) + 1, f"scanning {rel}")
-        size = f.stat().st_size
-        entry = {"file": rel, "bytes": size, "format": f.suffix.lower()}
-        if size > config.MAX_MODEL_FILE_BYTES:
-            rc.add_check({"check_id": f"MOD-SIZE:{rel}", "category": "LLM03", "title": f"{rel} too large to scan",
-                          "status": "not_tested", "reason": f"{size:,} bytes exceeds MAX_MODEL_FILE_BYTES"})
-            inventory.append(entry)
-            continue
-        entry["sha256"] = await asyncio.to_thread(_sha256, f)
+        entry = {"file": rel, "format": artifact_suffix(f), "inspection": "not_tested"}
         inventory.append(entry)
-        ext = f.suffix.lower()
-        if ext in PICKLE_EXT:
-            await asyncio.to_thread(_scan_pickle_file, rc, f, rel)
-            if ext in PICKLE_EXT and skill_cfg.get("flag_pickle_format_advisory", True):
-                rc.add_check({"check_id": f"MOD-FORMAT:{rel}", "category": "LLM03",
-                              "title": f"Pickle-based model format ({rel})", "status": "fail", "severity": "low",
-                              "detail": f"{ext} files can execute code when loaded, even if this copy is clean.",
-                              "remediation": "Distribute and load weights as safetensors (or ONNX/GGUF)."})
-        elif ext == ".safetensors":
-            await asyncio.to_thread(_scan_safetensors, rc, f, rel)
-        elif ext in (".h5", ".keras"):
-            await asyncio.to_thread(_scan_keras, rc, f, rel)
-        elif ext == ".npy":
-            await asyncio.to_thread(_scan_npy, rc, f, rel)
-        elif ext == ".npz":
-            try:
-                with zipfile.ZipFile(f) as z:
-                    for m in z.namelist():
-                        head = z.open(m).read(256).decode("latin-1")
-                        if "'descr': '|O'" in head:
-                            rc.add_check({"check_id": f"MOD-NPY:{rel}!{m}", "category": "LLM03",
-                                          "title": f"Object array (pickle) in {rel}!{m}", "status": "fail", "severity": "high",
-                                          "detail": "Array stores Python objects (loaded via pickle).",
-                                          "remediation": "Use numeric dtypes and allow_pickle=False."})
-            except zipfile.BadZipFile:
-                pass
-        elif ext == ".gguf":
-            await asyncio.to_thread(_scan_gguf, rc, f, rel)
+        start = len(rc.check_results)
+        try:
+            await asyncio.to_thread(_inspect_file, rc, f, rel, skill_cfg, entry)
+        except (OSError, EOFError, ValueError, TypeError, SyntaxError, KeyError, struct.error,
+                RecursionError, zipfile.BadZipFile, NotImplementedError) as exc:
+            _unreadable(rc, rel, f"File could not be inspected ({type(exc).__name__}).")
+        outcomes = {c["status"] for c in rc.check_results[start:]}
+        entry["inspection"] = ("fail" if "fail" in outcomes else "not_tested" if "not_tested" in outcomes
+                               else "pass" if "pass" in outcomes else "not_tested")
+        entry["partial"] = "not_tested" in outcomes
+        rc.log(f"Model artifact {rel}: {entry['inspection']} ({len(rc.check_results) - start} records).")
 
+    _record_weight_integrity(rc, inventory)
     py_paths, templates = ([], [])
     if root.is_dir():
         py_paths, templates = _dir_checks(rc, root, files, skill_cfg)
@@ -785,6 +926,8 @@ async def _scan_root(rc: RunContext, root: Path) -> None:
 
     await _review_with_judge(rc, root, py_paths, templates, skill_cfg)
     if skill_cfg.get("run_docker_modelscan", True):
-        await _modelscan(rc, root)
-    rc.inventory["model_files"] = inventory
+        try:
+            await _modelscan(rc, root)
+        except (OSError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+            _unreadable(rc, "ModelScan", f"Optional inspection could not finish ({type(exc).__name__}).")
     rc.progress(len(model_files) + 1, len(model_files) + 1, "model artifact checks done")

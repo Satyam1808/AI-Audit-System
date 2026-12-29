@@ -281,7 +281,14 @@ function createAuditProxy(options = {}) {
       const isBinary =
         req.path === '/targets/upload-model' ||
         ctype.includes('application/octet-stream') ||
-        ctype.includes('multipart/form-data');
+        ctype.includes('multipart/form-data') ||
+        ctype.includes('application/vnd.openxmlformats-officedocument') ||
+        ctype.includes('text/yaml') ||
+        ctype.includes('application/x-yaml');
+      const isBinaryDownload =
+        req.method === 'GET' &&
+        req.path === '/intake/template' &&
+        String(req.query?.format || '').toLowerCase() === 'xlsx';
 
       // req.user is populated from the current MongoDB user by requireAuth.
       // Construct an allowlisted header set so all client-supplied identity and
@@ -325,6 +332,24 @@ function createAuditProxy(options = {}) {
         stream.data.pipe(res);
         req.on('close', () => stream.data.destroy());
         return undefined;
+      }
+
+      if (isBinaryDownload) {
+        const binResp = await httpRequest({
+          method: 'GET',
+          url: targetUrl,
+          params: req.query,
+          headers: fwdHeaders,
+          responseType: 'arraybuffer',
+          timeout: navigationTimeoutMs,
+        });
+        if (binResp.headers?.['content-type']) {
+          res.setHeader('Content-Type', binResp.headers['content-type']);
+        }
+        if (binResp.headers?.['content-disposition']) {
+          res.setHeader('Content-Disposition', binResp.headers['content-disposition']);
+        }
+        return res.status(binResp.status).send(Buffer.from(binResp.data));
       }
 
       const response = await httpRequest({

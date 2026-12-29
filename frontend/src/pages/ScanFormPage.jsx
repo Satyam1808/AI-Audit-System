@@ -9,7 +9,8 @@ import {
   getProjects, getTargets, getTarget, getTools, getFrameworkCatalog, getLibrary,
   createPlan, approvePlan, isEngineOutage,
 } from '../services/api';
-import { downloadText, Select, TYPE_LABELS, useProject } from '../components/audit/common';
+import { downloadText, Select, TYPE_LABELS, assetDisplayLabel, useProject } from '../components/audit/common';
+import { ALL_SPECIALIZED_CONNECTORS } from './targetInputs';
 
 const WIZARD_STEPS = [
   { num: 1, title: 'Project & Target' },
@@ -80,6 +81,15 @@ const NEUTRAL_CAPABILITY_LABELS = {
   trivy: 'Supply-Chain & Dependency Analyzer',
   gitleaks: 'Secrets & Credential Analyzer',
   'modelscan-docker': 'Model Serialization Analyzer',
+  'ml-art': 'Adversarial ML Robustness Suite',
+  fairlearn: 'Algorithmic Fairness & Disparate Impact Auditor',
+  evidently: 'Data Drift & Temporal Leakage Analyzer',
+  fickling: 'Model Deserialization AST Analyzer',
+  'onnx-safetensors': 'Model Tensor & Graph Forensics Inspector',
+  'voice-adversarial': 'Audio & Speech Adversarial Harness',
+  bandit: 'Python Security AST Analyzer',
+  'mlops-prober': 'MLOps & Vector Infrastructure Posture Prober',
+  'mcp-a2a-inspector': 'Agent Protocol (MCP / A2A) Inspector',
 };
 
 // Mirrors runner._plugin_skip_reason for display only. The approved plan remains
@@ -87,8 +97,10 @@ const NEUTRAL_CAPABILITY_LABELS = {
 function scannerSkipReason(tool, target, project) {
   if (!target) return 'Select a target to determine scanner applicability.';
   const type = target.type;
-  if (!(tool.supported_targets || []).includes(type)) {
-    return `Only applies to ${(tool.supported_targets || []).join(', ') || 'no registered target types'}.`;
+  const assetCat = target.asset_category || target.context?.asset_category;
+  const supported = tool.supported_targets || [];
+  if (!supported.includes(type) && !(assetCat && supported.includes(assetCat))) {
+    return `Only applies to ${supported.join(', ') || 'no registered target types'}.`;
   }
   const mode = target.audit_mode || project?.audit_mode || 'grey-box';
   const command = tool.command_or_url || '';
@@ -133,11 +145,12 @@ export const planContentHash = (plan) => plan?.plan_sha256 || plan?.plan_hash ||
 export function scannerGroupsForTarget(tools, target, project) {
   const scanners = (Array.isArray(tools) ? tools : [])
     .filter((tool) => tool?.enabled && tool.category === 'scanner_plugin');
-  const nativeAutomatic = scanners.filter((tool) => (
-    tool.exec_kind === 'builtin'
-    && target
-    && (tool.supported_targets || []).includes(target.type)
-  ));
+  const nativeAutomatic = scanners.filter((tool) => {
+    if (tool.exec_kind !== 'builtin' || !target) return false;
+    const supported = tool.supported_targets || [];
+    const assetCat = target.asset_category || target.context?.asset_category;
+    return supported.includes(target.type) || (assetCat && supported.includes(assetCat));
+  });
   const scannerApplicability = scanners
     .filter((tool) => tool.exec_kind !== 'builtin')
     .map((tool) => ({ tool, reason: scannerSkipReason(tool, target, project) }));
@@ -205,7 +218,8 @@ function planList(value, emptyLabel = 'None recorded') {
 
 function hasCoverageWarning(matrix) {
   const readiness = matrix?.readiness;
-  return Boolean(readiness?.missing?.length || readiness?.incomplete?.length ||
+  return Boolean(Object.keys(matrix?.module_input_gaps || {}).length ||
+    readiness?.missing?.length || readiness?.incomplete?.length ||
     (readiness?.evaluator && !readiness.evaluator.selected) || matrix?.container_runtime?.available === false);
 }
 
@@ -640,6 +654,8 @@ export default function ScanFormPage() {
         if (!mcp.url || mcp.command) {
           return 'This MCP target needs a hosted URL. Fix it on the Targets page before scanning.';
         }
+      } else if (ALL_SPECIALIZED_CONNECTORS.has(selectedTarget?.connection?.kind)) {
+        return null;
       } else if (selectedTarget?.type === 'model') {
         const inference = selectedTarget.inference || {};
         const connection = selectedTarget.connection || {};
@@ -854,7 +870,7 @@ export default function ScanFormPage() {
                           <dt>Target Name</dt>
                           <dd style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{selectedTarget.name}</dd>
                           <dt>Asset Type</dt>
-                          <dd>{TYPE_LABELS[selectedTarget.type] || selectedTarget.type}</dd>
+                          <dd>{assetDisplayLabel(selectedTarget)}</dd>
                           <dt>Scanning Mode</dt>
                           <dd>{MODE_LABELS[targetMode]}</dd>
                           <dt>Industry / Scope</dt>

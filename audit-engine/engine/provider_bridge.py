@@ -12,6 +12,7 @@ import asyncio
 import hmac
 import http.server
 import json
+import os
 import secrets
 import threading
 import time
@@ -44,15 +45,16 @@ class OpenAIProviderBridge:
         self._server: Optional[http.server.ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._advertise_host: str = (os.getenv("AUDIT_BRIDGE_ADVERTISE_HOST") or "").strip() or "127.0.0.1"
         self.port: int = 0
 
     @property
     def base_url(self) -> str:
-        return f"http://127.0.0.1:{self.port}/v1"
+        return f"http://{self._advertise_host}:{self.port}/v1"
 
     @property
     def endpoint(self) -> str:
-        return f"http://127.0.0.1:{self.port}/v1/chat/completions"
+        return f"http://{self._advertise_host}:{self.port}/v1/chat/completions"
 
     async def __aenter__(self) -> "OpenAIProviderBridge":
         self._loop = asyncio.get_running_loop()

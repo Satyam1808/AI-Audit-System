@@ -20,6 +20,7 @@ from . import __version__, agents_mgr, checklist, detectors, framework_catalog, 
 from .assessment_diagnostics import explain_gaps
 from .store import store
 from .findings import coverage_status
+from .assessment_view import assessed_runs, assessed_findings
 
 SEV_ORDER = ["critical", "high", "medium", "low", "info"]
 SEV_COLOR = {"critical": "#d9381e", "high": "#ff5018", "medium": "#b78328", "low": "#4a6d8c", "info": "#64748b"}
@@ -415,7 +416,7 @@ def _build_discovery_coverage(runs: Sequence[Dict[str, Any]]) -> List[Dict[str, 
             if execution == "completed":
                 executed_modules.add(module)
             if execution != "completed" or outcome.get("coverage_complete") is not True:
-                reason = (outcome.get("reason") or outcome.get("coverage_gap") or
+                reason = (outcome.get("coverage_gap") or outcome.get("reason") or
                           ("Module execution completed without complete check coverage."
                            if execution == "completed" else "Selected module has no completed execution record."))
                 module_gap(module, str(reason))
@@ -707,7 +708,8 @@ def _merge_coverage(runs: Sequence[Dict[str, Any]], findings: Sequence[Dict[str,
         # coverage entries. Add only those missing categories to avoid doubling.
         for check in run.get("checks") or []:
             category = str(check.get("category") or "OTHER")
-            if check.get("derived") or check.get("checklist_id") and check.get("status") == "not_tested":
+            if (check.get("derived") or check.get("status") == "not_applicable"
+                    or check.get("checklist_id") and check.get("status") == "not_tested"):
                 continue
             if category in original_categories:
                 continue
@@ -1212,10 +1214,12 @@ def collect(project_id: str, run_id: Optional[str] = None, report_type: Optional
         if not target or target.get("project_id") != project_id:
             raise KeyError("target not found")
         runs = [run for run in runs if run.get("target_id") == target_id]
+    runs = assessed_runs(store, runs)
     target_ids = {run["target_id"] for run in runs}
     run_ids = {run["id"] for run in runs}
     all_findings = [dict(finding) for finding in store.list("findings", project_id=project_id)
                     if finding.get("target_id") in target_ids]
+    all_findings = assessed_findings(store, all_findings)
     if run_id:
         all_findings = [finding for finding in all_findings
                         if any(_finding_seen_in_run(finding, selected_id) for selected_id in run_ids)]
@@ -1327,6 +1331,19 @@ def executive_text(d: Dict[str, Any]) -> str:
         assessed = totals["passed"] + totals["failed"]
         parts.append(f"Checklist coverage {assessed}/{totals['applicable']} ({assessed / totals['applicable']:.1%}). "
                      f"{totals['passed']} passed, {totals['failed']} failed, {totals['not_tested']} not tested.")
+    for run in d["runs"]:
+        quality = (run.get("inventory") or {}).get("conversation_quality")
+        if quality:
+            parts.append(f"Run {run['id']} recorded {quality['executed']} unique tests, "
+                         f"{quality['attempts']} attempts including {quality['replays']} replays, "
+                         f"{quality['decisive']} decisive outcomes and {len(quality['missing'])} missing tests.")
+            if quality.get("issues"):
+                reasons = ", ".join(f"{count} {issue.replace('_', ' ')}" for issue, count in quality["issues"].items())
+                parts.append(f"Excluded observations ({reasons}).")
+            references = quality.get("references") or {}
+            if references.get("planned"):
+                parts.append(f"Of {references['planned']} reference questions, {references['matched']} matched "
+                             f"and {references['mismatched']} differed from the approved answer.")
     if d["open_findings"]:
         ids = ", ".join(finding.get("report_number") or finding.get("number") or finding["id"] for finding in d["open_findings"][:8])
         parts.append(f"Open finding references: [{ids}]; evidence IDs and hashes are listed with each finding.")
@@ -1370,7 +1387,9 @@ def _build_writer_facts(d: Dict[str, Any]) -> Dict[str, Any]:
         "assessment": d["assessment"],
         "targets": [{"id": t.get("id"), "name": t.get("name"), "type": t.get("type"), "audit_mode": t.get("audit_mode")}
                     for t in (d.get("targets") or [])],
-        "runs": [{"id": run["id"], "status": run.get("status"), "error": run.get("error")} for run in d["runs"]],
+        "runs": [{"id": run["id"], "status": run.get("status"), "error": run.get("error"),
+                  "conversation_quality": {k: v for k, v in ((run.get("inventory") or {}).get("conversation_quality") or {}).items()
+                                           if k != "missing"}} for run in d["runs"]],
         "confirmed_severity_counts": dict(d["severity_counts"]),
         "unconfirmed_severity_counts": dict(d["unconfirmed_severity_counts"]),
         "confirmed_open_findings": [writer_finding(finding) for finding in d["open_findings"][:10]],
@@ -1469,8 +1488,7 @@ def roadmap(d: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 # ───────────────────────────────── HTML ─────────────────────────────────
 CSS = """
-@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap');
-body{font-family:'Poppins','Segoe UI',Arial,sans-serif;color:#1f2328;margin:0;background:#fff;font-size:12.5px;line-height:1.58;-webkit-font-smoothing:antialiased}
+body{font-family:'Noto Sans','Segoe UI','DejaVu Sans',Arial,sans-serif;color:#1f2328;margin:0;background:#fff;font-size:12.5px;line-height:1.58;-webkit-font-smoothing:antialiased}
 .page{max-width:940px;margin:0 auto;padding:36px 44px}
 .report-header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 18px 0;padding-bottom:14px;border-bottom:2px solid #ff5018;text-align:left}
 .report-logo{display:block;width:162px;height:54px;margin:0}
@@ -1903,16 +1921,36 @@ def _cards_to_pdf_table(html: str) -> str:
     return html[:start] + table + html[i:]
 
 
+def _unicode_font_candidates() -> List[Path]:
+    """Ordered Unicode/Devanagari font candidates across Ubuntu Linux and Windows."""
+    import os
+
+    candidates: List[Path] = []
+    override = os.getenv("AUDIT_PDF_FONT_PATH", "").strip()
+    if override:
+        candidates.append(Path(override))
+    candidates.extend([
+        # Ubuntu / Debian (fonts-noto-core, fonts-noto-extra, fonts-dejavu-core)
+        Path("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        # Windows development fallback
+        Path(r"C:\Windows\Fonts\Nirmala.ttc"),
+        Path(r"C:\Windows\Fonts\segoeui.ttf"),
+    ])
+    return candidates
+
+
 def _pdf_font_css() -> str:
     """Best-effort @font-face for glyph coverage beyond the PDF base-14 fonts.
 
     Audit evidence legitimately contains Devanagari and other non-Latin text;
     without an embedded font those characters render as boxes. A Unicode-capable
     system font is copied/extracted ONCE into the engine data directory (fonts
-    outside it are blocked by the PDF resource policy). When no candidate
-    exists the base-14 fonts are used and non-Latin text degrades to boxes.
+    outside it are blocked by the PDF resource policy). Supports Ubuntu Linux
+    Noto/DejaVu fonts, operator AUDIT_PDF_FONT_PATH overrides, and Windows
+    Nirmala/Segoe fallbacks with zero external network calls.
     """
-    import os
     import shutil
 
     from . import config
@@ -1920,18 +1958,18 @@ def _pdf_font_css() -> str:
     font_dir = config.DATA_DIR / "fonts"
     target = font_dir / "pdfunicode.ttf"
     if not target.exists():
-        # Windows Nirmala UI is a .ttc collection; extract subfont 0 to a .ttf.
-        nirmala = Path(r"C:\Windows\Fonts\Nirmala.ttc")
-        segoe = Path(r"C:\Windows\Fonts\segoeui.ttf")
         try:
-            if nirmala.exists():
-                from fontTools.ttLib import TTCollection
+            for candidate in _unicode_font_candidates():
+                if not candidate.exists():
+                    continue
+                font_dir.mkdir(parents=True, exist_ok=True)
+                if candidate.suffix.lower() == ".ttc":
+                    from fontTools.ttLib import TTCollection
 
-                font_dir.mkdir(parents=True, exist_ok=True)
-                TTCollection(str(nirmala)).fonts[0].save(str(target))
-            elif segoe.exists():
-                font_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(str(segoe), str(target))
+                    TTCollection(str(candidate)).fonts[0].save(str(target))
+                else:
+                    shutil.copy2(str(candidate), str(target))
+                break
         except Exception:  # noqa: BLE001 - font embedding is cosmetic, never fatal
             return ""
     if not target.exists():
@@ -2200,6 +2238,8 @@ def render_json(d: Dict[str, Any], ai_text: Optional[str] = None, ai_narrative: 
         "skill_versions": skills_mgr.active_versions(),
         "tool_versions": tools_mgr.active_versions(),
         "agent_versions": agents_mgr.active_versions(),
+        "conversation_quality": {run["id"]: run["inventory"]["conversation_quality"] for run in d["runs"]
+                                 if (run.get("inventory") or {}).get("conversation_quality")},
         "runs": [{key: run.get(key) for key in (
             "id", "target_id", "target_name", "target_type", "audit_mode", "status", "options", "started_at", "completed_at",
             "plan_id", "plan_sha256", "summary", "decision_models", "library_version", "skill_versions", "tool_versions",
@@ -2277,7 +2317,9 @@ def diff_runs(run_a_id: str, run_b_id: str) -> Dict[str, Any]:
     def findings_for_run(run_doc):
         run_id = run_doc["id"]
         seen = {}
-        for finding in store.list("findings", target_id=run_doc["target_id"]):
+        for finding in assessed_findings(store, store.list("findings", target_id=run_doc["target_id"])):
+            if finding.get("validation_status") == "needs_more_evidence":
+                continue
             history_runs = {item.get("run_id") for item in finding.get("history") or []}
             if (finding.get("first_seen_run_id") == run_id or finding.get("last_seen_run_id") == run_id
                     or run_id in history_runs):
@@ -2287,12 +2329,10 @@ def diff_runs(run_a_id: str, run_b_id: str) -> Dict[str, Any]:
     findings_a = findings_for_run(run_a)
     findings_b = findings_for_run(run_b)
     keys_a, keys_b = set(findings_a), set(findings_b)
-    fixed = [finding for finding in store.list("findings", target_id=run_b["target_id"])
+    fixed = [finding for finding in assessed_findings(store, store.list("findings", target_id=run_b["target_id"]))
              if finding.get("fixed_in_run_id") == run_b_id]
-    fixed_fingerprints = {finding["fingerprint"] for finding in fixed}
-    for fingerprint in keys_a - keys_b:
-        if fingerprint not in fixed_fingerprints:
-            fixed.append(findings_a[fingerprint])
+    # Only an explicit successful retest establishes remediation. A missing
+    # finding may simply reflect a change in test selection or coverage.
     new_findings = [findings_b[fingerprint] for fingerprint in keys_b - keys_a]
     persistent = [findings_b[fingerprint] for fingerprint in keys_a & keys_b
                   if findings_b[fingerprint].get("fixed_in_run_id") != run_b_id]

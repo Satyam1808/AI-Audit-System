@@ -197,3 +197,42 @@ async def run(rc: RunContext, override_path: str = "", skip_scope: bool = False)
             "remediation": "Pin exact dependency versions and verify hashes to prevent supply-chain drift.",
             "frameworks_extra": {"mitre_atlas": ["AML.T0010"], "owasp_agentic": ["ASI04"]},
         })
+
+    # Optional AST semantic chunking ingestion into encrypted tenant_audit_artifacts
+    # so LangGraph agents can query large codebases beyond MAX_FILES without context overflow.
+    if tctx.get("index_in_vectordb") or (getattr(rc, "options", None) or {}).get("index_artifacts_in_vectordb"):
+        await _index_source_in_vectordb(rc, root)
+
+
+async def _index_source_in_vectordb(rc: RunContext, root: Path) -> None:
+    """Best-effort AST semantic indexing of target source into tenant_audit_artifacts."""
+    try:
+        from .. import access
+        from ..vectordb import get_client, get_embedder, ingest_directory
+        org_id = str((rc.project or {}).get("organization_id") or (rc.target or {}).get("organization_id") or "")
+        project_id = str((rc.project or {}).get("id") or "")
+        target_id = str((rc.target or {}).get("id") or "")
+        if not (org_id and project_id and target_id):
+            return
+        client = get_client()
+        if not client.settings.enabled:
+            return
+        embedder = get_embedder()
+        actor = access.Actor(sub="static_code_scanner", role="operator", organization_id=org_id)
+        asset_category = str((rc.target or {}).get("asset_category") or (rc.target or {}).get("type") or "code")
+        summary = await ingest_directory(
+            client,
+            embedder,
+            actor=actor,
+            project_id=project_id,
+            target_id=target_id,
+            root_dir=root,
+            asset_category=asset_category,
+        )
+        rc.inventory["vectordb_code_index"] = summary
+        rc.log(
+            f"Vector DB AST index: {summary.get('files_indexed', 0)} file(s), "
+            f"{summary.get('chunks_ingested', 0)} semantic chunk(s) indexed."
+        )
+    except Exception as exc:
+        rc.log(f"Vector DB AST indexing skipped: {type(exc).__name__}: {exc}", "warn")

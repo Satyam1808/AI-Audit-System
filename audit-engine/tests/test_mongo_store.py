@@ -74,6 +74,8 @@ class StoreTests(unittest.TestCase):
             "skills", "tools", "agents", "plans", "audit_log", "custom_tests",
             "agent_runs", "tool_invocations", "workflow_jobs", "frameworks", "controls",
             "discoveries", "remediation_tasks",
+            "langgraph_checkpoints", "langgraph_checkpoint_writes",
+            "encryption_keys", "intake_artifacts", "kb_documents",
         ))
         self.assertEqual(ACTIVE_RUN_STATUSES, frozenset(("queued", "running", "paused")))
         self.assertTrue(new_id("run_").startswith("run_"))

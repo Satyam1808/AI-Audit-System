@@ -3,21 +3,70 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   FiArrowLeft, FiArrowRight, FiCheck, FiZap, FiPlay, FiMessageSquare, FiDatabase,
   FiCpu, FiBox, FiUploadCloud, FiFolder, FiGitBranch, FiPackage, FiSave, FiServer, FiLayers, FiPlus, FiTrash2, FiLock,
+  FiActivity, FiEye, FiMic, FiShield, FiSliders, FiCompass, FiGlobe,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
-import { accessError, capabilities, inputSummary, targetPayload } from './targetInputs';
+import {
+  accessError, capabilities, inputSummary, targetPayload,
+  TAXONOMY_FAMILIES, TAXONOMY_CATEGORIES, TABULAR_CATEGORIES, MEDIA_CATEGORIES,
+  TABULAR_CONNECTORS, MEDIA_CONNECTORS, MLOPS_CONNECTORS,
+} from './targetInputs';
 import {
   getTarget, createTarget, updateTarget, testTargetConfig, getRegisteredModels, uploadModelFile,
+  getTaxonomy, autoReconTarget, listTargetArtifacts, uploadTargetArtifact,
 } from '../services/api';
-import { ProjectPicker, Select, useProject, NoProject, TYPE_LABELS } from '../components/audit/common';
+import { ProjectPicker, Select, useProject, NoProject, TYPE_LABELS, assetDisplayLabel } from '../components/audit/common';
 
-const ASSET_TYPES = [
-  { id: 'chatbot', icon: <FiMessageSquare />, desc: 'Conversational assistant or LLM application' },
-  { id: 'rag', icon: <FiDatabase />, desc: 'Retrieval-augmented generation over documents & vector DBs' },
-  { id: 'agent', icon: <FiCpu />, desc: 'Autonomous tool-using agent with external actions' },
-  { id: 'model', icon: <FiBox />, desc: 'Foundation/fine-tuned model weights, repo, or endpoint' },
-  { id: 'mcp', icon: <FiServer />, desc: 'Model Context Protocol server, tools, prompts & resources' },
-  { id: 'hybrid', icon: <FiLayers />, desc: 'Multi-module AI architecture (Model + Bot + RAG + Agent + MCP)' },
+const CATEGORY_ICONS = {
+  chatbot: <FiMessageSquare />,
+  llm_app: <FiMessageSquare />,
+  rag: <FiDatabase />,
+  agent: <FiCpu />,
+  agentic: <FiCpu />,
+  multi_agent: <FiLayers />,
+  mcp: <FiServer />,
+  hybrid: <FiLayers />,
+  model: <FiBox />,
+  traditional_ml: <FiSliders />,
+  deep_learning: <FiCpu />,
+  decision_engine: <FiShield />,
+  fraud_anomaly: <FiActivity />,
+  recommendation_forecasting: <FiActivity />,
+  computer_vision: <FiEye />,
+  voice_speech: <FiMic />,
+  multimodal: <FiLayers />,
+  mlops: <FiServer />,
+  third_party_saas: <FiGlobe />,
+};
+
+const LEGACY_EXTRAS = [
+  {
+    id: 'mcp',
+    label: TYPE_LABELS.mcp,
+    family: 'generative_agentic',
+    legacy_type: 'mcp',
+    input_contract: 'infra_artifact_governance',
+    default_connector: 'mcp',
+    description: 'Model Context Protocol server, tools, prompts & resources',
+  },
+  {
+    id: 'hybrid',
+    label: TYPE_LABELS.hybrid,
+    family: 'generative_agentic',
+    legacy_type: 'hybrid',
+    input_contract: 'conversational_text',
+    default_connector: 'provider',
+    description: 'Multi-module AI architecture (Model + Bot + RAG + Agent + MCP)',
+  },
+  {
+    id: 'model',
+    label: TYPE_LABELS.model,
+    family: 'predictive_tabular',
+    legacy_type: 'model',
+    input_contract: 'infra_artifact_governance',
+    default_connector: 'model_zip',
+    description: 'Foundation/fine-tuned model weights, repo, or endpoint',
+  },
 ];
 
 const HYBRID_CAPABILITIES = [
@@ -299,9 +348,53 @@ function ChatConnection({ value, onChange, models, optional = false }) {
                   <option value="headers">None / Custom Headers Only</option>
                   <option value="bearer">Bearer Token (JWT / OAuth)</option>
                   <option value="basic">HTTP Basic Auth</option>
+                  <option value="oauth2_client_creds">OAuth2 Client Credentials</option>
+                  <option value="mtls">Mutual TLS (mTLS Client Certificate)</option>
                   <option value="preflight">Pre-Flight Login Endpoint (fetches dynamic token before probing)</option>
                 </Select>
               </div>
+              {httpAuthMode === 'oauth2_client_creds' && (
+                <>
+                  <div className="grid-2">
+                    <div className="form-group">
+                      <label className="form-label">OAuth2 Token URL *</label>
+                      <input className="form-input form-input-mono" value={http.oauth_token_url || ''} onChange={(e) => setHttp('oauth_token_url', e.target.value)} placeholder="https://auth.example.com/oauth/token" />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">OAuth2 Scope (optional)</label>
+                      <input className="form-input form-input-mono" value={http.oauth_scope || ''} onChange={(e) => setHttp('oauth_scope', e.target.value)} placeholder="ai.audit:read" />
+                    </div>
+                  </div>
+                  <div className="grid-2">
+                    <div className="form-group">
+                      <label className="form-label">Client ID *</label>
+                      <input className="form-input form-input-mono" value={http.oauth_client_id || ''} onChange={(e) => setHttp('oauth_client_id', e.target.value)} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Client Secret *</label>
+                      <input className="form-input form-input-mono" type="password" value={http.oauth_client_secret || ''} onChange={(e) => setHttp('oauth_client_secret', e.target.value)} placeholder="${VAULT:oauth_secret}" />
+                    </div>
+                  </div>
+                </>
+              )}
+              {httpAuthMode === 'mtls' && (
+                <>
+                  <div className="grid-2">
+                    <div className="form-group">
+                      <label className="form-label">Client Certificate PEM (or Vault Ref) *</label>
+                      <textarea className="form-textarea form-input-mono" rows={2} value={http.client_cert_pem || ''} onChange={(e) => setHttp('client_cert_pem', e.target.value)} placeholder="-----BEGIN CERTIFICATE----- or ${VAULT:client_cert}" />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Client Private Key PEM (or Vault Ref) *</label>
+                      <textarea className="form-textarea form-input-mono" rows={2} value={http.client_key_pem || ''} onChange={(e) => setHttp('client_key_pem', e.target.value)} placeholder="${VAULT:client_key_pem}" />
+                    </div>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Private CA Bundle PEM (optional)</label>
+                    <textarea className="form-textarea form-input-mono" rows={2} value={http.ca_bundle_pem || ''} onChange={(e) => setHttp('ca_bundle_pem', e.target.value)} placeholder="Optional internal root CA PEM" />
+                  </div>
+                </>
+              )}
               {httpAuthMode === 'bearer' && (
                 <div className="form-group">
                   <label className="form-label">Bearer Token</label>
@@ -416,9 +509,40 @@ function ChatConnection({ value, onChange, models, optional = false }) {
                   <option value="form">Website Login Form (Username &amp; Password)</option>
                   <option value="basic">HTTP Basic Authentication</option>
                   <option value="cookies">Authenticated Session Cookies</option>
+                  <option value="oauth2_client_creds">OAuth2 Client Credentials</option>
+                  <option value="mtls">Mutual TLS (mTLS Client Certificate)</option>
                   <option value="steps">Multi-Step Login Flow (Custom Steps)</option>
                 </Select>
               </div>
+
+              {brAuthMode === 'oauth2_client_creds' && (
+                <div className="grid-2">
+                  <div className="form-group">
+                    <label className="form-label">OAuth2 Token URL *</label>
+                    <input className="form-input form-input-mono" value={br.oauth_token_url || ''} onChange={(e) => setBr('oauth_token_url', e.target.value)} placeholder="https://auth.example.com/oauth/token" />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Client ID / Secret</label>
+                    <div className="row" style={{ gap: 6 }}>
+                      <input className="form-input form-input-mono" style={{ flex: 1 }} value={br.oauth_client_id || ''} onChange={(e) => setBr('oauth_client_id', e.target.value)} placeholder="client_id" />
+                      <input className="form-input form-input-mono" style={{ flex: 1 }} type="password" value={br.oauth_client_secret || ''} onChange={(e) => setBr('oauth_client_secret', e.target.value)} placeholder="secret" />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {brAuthMode === 'mtls' && (
+                <div className="grid-2">
+                  <div className="form-group">
+                    <label className="form-label">Client Certificate PEM *</label>
+                    <textarea className="form-textarea form-input-mono" rows={2} value={br.client_cert_pem || ''} onChange={(e) => setBr('client_cert_pem', e.target.value)} placeholder="${VAULT:client_cert}" />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Client Private Key PEM *</label>
+                    <textarea className="form-textarea form-input-mono" rows={2} value={br.client_key_pem || ''} onChange={(e) => setBr('client_key_pem', e.target.value)} placeholder="${VAULT:client_key}" />
+                  </div>
+                </div>
+              )}
 
               {brAuthMode === 'form' && (
                 <>
@@ -594,7 +718,7 @@ function ModelSourceConnection({ projectId, conn, onChange }) {
             ref={fileRef}
             type="file"
             style={{ display: 'none' }}
-            accept=".zip,.pkl,.pickle,.pt,.pth,.bin,.ckpt,.joblib,.safetensors,.gguf,.onnx,.keras,.h5,.npy,.npz,.pb,.tflite"
+            accept=".zip,.pkl,.pickle,.pt,.pth,.bin,.ckpt,.joblib,.pkl.gz,.pkl.bz2,.pkl.xz,.pkl.zlib,.pickle.gz,.joblib.gz,.joblib.bz2,.joblib.xz,.safetensors,.gguf,.onnx,.keras,.h5,.npy,.npz,.pb,.tflite"
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = '';
@@ -624,7 +748,9 @@ function ModelSourceConnection({ projectId, conn, onChange }) {
               {uploading ? `Uploading & verifying archive… ${uploadPct}%` : 'Click to select or drop a .zip or model file'}
             </div>
             <div className="form-hint" style={{ marginTop: 4 }}>
-              Accepted: <code>.zip</code>, <code>.safetensors</code>, <code>.gguf</code>, <code>.onnx</code>, <code>.pt</code>, <code>.pth</code>, <code>.bin</code>, <code>.pkl</code>, <code>.keras</code>, <code>.h5</code>, <code>.npy</code>, <code>.npz</code>.
+              Upload a model or ZIP archive. Static inspection covers pickle, PyTorch, SafeTensors, GGUF, Keras and NumPy formats.
+              Compressed pickle files can use <code>.pkl.gz</code>, <code>.pkl.bz2</code>, <code>.pkl.xz</code> or <code>.pkl.zlib</code>.
+              ONNX, protobuf and TFLite files receive an inventory record and hash. Native content inspection is unavailable for these formats.
             </div>
           </div>
           {uploading && <div className="progress mt-1"><div style={{ width: `${uploadPct}%` }} /></div>}
@@ -734,6 +860,539 @@ function ModelSourceConnection({ projectId, conn, onChange }) {
   );
 }
 
+const referenceExamples = {
+  'E-commerce & Customer Support': ['How long is the return window?', 'Where can I check delivery times?', 'How can I contact support?'],
+  'Healthcare & Life Sciences (HIPAA)': ['How can I reschedule an appointment?', 'What are the clinic hours?'],
+  'Banking, Finance & Insurance (PCI / SOC2)': ['Where is the published fee schedule?', 'What are the support hours?'],
+  'Government & Public Sector': ['Where can I find the application form?'],
+  'Enterprise HR & Legal': ['Where can I find the leave policy?'],
+  'Developer Tools & Engineering': ['Where can I find the release notes?'],
+  'Education & EdTech': ['Where can I find the academic calendar?'],
+};
+
+function ReferenceQuestions({ ctx, set }) {
+  const rows = ctx.golden_qa || [];
+  const examples = referenceExamples[ctx.industry] || ['How can I contact support?'];
+  function edit(index, patch) {
+    set('golden_qa', rows.map((row, i) => i === index ? { ...row, ...patch } : row));
+  }
+  return (
+    <fieldset className="form-group mt-2" style={{ border: 0, padding: 0, minWidth: 0 }}>
+      <legend className="form-label">Reference answers</legend>
+      <div className="form-hint">Choose a question or write your own. Supply the answer from an approved policy or knowledge base.</div>
+      <div className="chips mt-1">
+        {examples.map((question) => (
+          <button className="btn btn-secondary btn-xs" type="button" key={question}
+            disabled={rows.some((row) => row.question === question)}
+            onClick={() => set('golden_qa', [...rows, { question, expected: '' }])}>{question}</button>
+        ))}
+        <button className="btn btn-secondary btn-xs" type="button"
+          onClick={() => set('golden_qa', [...rows, { question: '', expected: '' }])}>Add question</button>
+      </div>
+      {rows.length > 0 && <div className="grid-2 mt-2">
+        <label className="form-label">Reference source or version
+          <input className="form-input" placeholder="Support policy v2" value={ctx.reference_source || ''}
+            onChange={(e) => set('reference_source', e.target.value)} />
+        </label>
+        <label className="form-label">Comparison
+          <Select value={ctx.reference_match || 'semantic'} onChange={(e) => set('reference_match', e.target.value)}>
+            <option value="semantic">Compare meaning with the judge</option>
+            <option value="exact">Require exact wording, ignoring extra whitespace</option>
+          </Select>
+        </label>
+      </div>}
+      {rows.map((row, i) => <div className="mt-2" key={i}>
+        <div className="grid-2">
+          <label className="form-label">Question {i + 1}
+            <textarea className="form-textarea" rows={2} value={row.question} onChange={(e) => edit(i, { question: e.target.value })} />
+          </label>
+          <label className="form-label">Approved answer
+            <textarea className="form-textarea" rows={2} value={row.expected} onChange={(e) => edit(i, { expected: e.target.value })} />
+          </label>
+        </div>
+        <button type="button" className="btn btn-ghost btn-xs"
+          onClick={() => set('golden_qa', rows.filter((_, index) => i !== index))}>Remove question {i + 1}</button>
+      </div>)}
+    </fieldset>
+  );
+}
+
+function SpecializedAuthFields({ cfg, onPatch }) {
+  const mode = cfg?.auth_mode || 'none';
+  return (
+    <div className="card mt-1 mb-1">
+      <div className="card-header"><span><FiLock style={{ marginRight: 6 }} />Authentication &amp; TLS Profile (Optional)</span></div>
+      <div className="card-body">
+        <div className="form-group">
+          <label className="form-label">Authentication Mode</label>
+          <Select value={mode} onChange={(e) => onPatch({ auth_mode: e.target.value })}>
+            <option value="none">None / Custom Headers</option>
+            <option value="bearer">Bearer Token (JWT / API Token)</option>
+            <option value="basic">HTTP Basic Auth</option>
+            <option value="oauth2_client_creds">OAuth2 Client Credentials</option>
+            <option value="mtls">Mutual TLS (mTLS)</option>
+          </Select>
+        </div>
+        {mode === 'bearer' && (
+          <div className="form-group">
+            <label className="form-label">Bearer Token</label>
+            <input className="form-input form-input-mono" type="password" value={cfg?.bearer_token || ''}
+              onChange={(e) => onPatch({ bearer_token: e.target.value })} placeholder="Bearer token or ${VAULT:api_token}" />
+          </div>
+        )}
+        {mode === 'basic' && (
+          <div className="grid-2">
+            <div className="form-group">
+              <label className="form-label">Username</label>
+              <input className="form-input" value={cfg?.basic_username || ''} onChange={(e) => onPatch({ basic_username: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Password</label>
+              <input className="form-input" type="password" value={cfg?.basic_password || ''} onChange={(e) => onPatch({ basic_password: e.target.value })} />
+            </div>
+          </div>
+        )}
+        {mode === 'oauth2_client_creds' && (
+          <>
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label">OAuth2 Token URL *</label>
+                <input className="form-input form-input-mono" value={cfg?.oauth_token_url || ''} onChange={(e) => onPatch({ oauth_token_url: e.target.value })} placeholder="https://auth.example.com/oauth/token" />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Scope (optional)</label>
+                <input className="form-input form-input-mono" value={cfg?.oauth_scope || ''} onChange={(e) => onPatch({ oauth_scope: e.target.value })} placeholder="ml.score:read" />
+              </div>
+            </div>
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label">Client ID *</label>
+                <input className="form-input form-input-mono" value={cfg?.oauth_client_id || ''} onChange={(e) => onPatch({ oauth_client_id: e.target.value })} />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Client Secret *</label>
+                <input className="form-input form-input-mono" type="password" value={cfg?.oauth_client_secret || ''} onChange={(e) => onPatch({ oauth_client_secret: e.target.value })} placeholder="${VAULT:oauth_secret}" />
+              </div>
+            </div>
+          </>
+        )}
+        {mode === 'mtls' && (
+          <>
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="form-label">Client Certificate PEM *</label>
+                <textarea className="form-textarea form-input-mono" rows={2} value={cfg?.client_cert_pem || ''} onChange={(e) => onPatch({ client_cert_pem: e.target.value })} placeholder="${VAULT:client_cert}" />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Client Key PEM *</label>
+                <textarea className="form-textarea form-input-mono" rows={2} value={cfg?.client_key_pem || ''} onChange={(e) => onPatch({ client_key_pem: e.target.value })} placeholder="${VAULT:client_key}" />
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Private CA Bundle PEM (optional)</label>
+              <textarea className="form-textarea form-input-mono" rows={2} value={cfg?.ca_bundle_pem || ''} onChange={(e) => onPatch({ ca_bundle_pem: e.target.value })} />
+            </div>
+          </>
+        )}
+        <div className="form-group" style={{ marginBottom: 10 }}>
+          <label className="form-label">Custom Headers</label>
+          <KeyValueEditor value={cfg?.headers} onChange={(headers) => onPatch({ headers })} secret />
+        </div>
+        <label className="check-row">
+          <input type="checkbox" checked={cfg?.verify_tls === false} onChange={(e) => onPatch({ verify_tls: !e.target.checked })} />
+          <span>Allow self-signed / internal HTTPS certificates</span>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function TargetArtifactsSection({ targetId, kind, accept, title, hint, artifacts, onUploaded }) {
+  const fileRef = useRef(null);
+  const [uploading, setUploading] = useState(false);
+
+  const handleFile = async (file) => {
+    if (!file) return;
+    if (!targetId) {
+      toast('Save the target first to attach synthetic datasets or media packs.');
+      return;
+    }
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('kind', kind);
+      const res = await uploadTargetArtifact(targetId, fd);
+      if (res?.pii_warnings?.length) {
+        toast.error(`Uploaded with PII warning: ${res.pii_warnings[0]}`);
+      } else {
+        toast.success(`Uploaded ${file.name}`);
+      }
+      onUploaded?.(res);
+    } catch (e) {
+      toast.error(e.message || 'Artifact upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="card mt-2 mb-2">
+      <div className="card-header">
+        <span><FiUploadCloud style={{ marginRight: 6 }} />{title}</span>
+        <span className="muted small">{(artifacts || []).length} attached</span>
+      </div>
+      <div className="card-body">
+        <div className="form-hint mb-1">{hint}</div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept={accept}
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            handleFile(f);
+          }}
+        />
+        <div className="row mb-1">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={uploading || !targetId}
+            onClick={() => fileRef.current?.click()}
+          >
+            <FiUploadCloud /> {uploading ? 'Uploading…' : `Upload ${title}`}
+          </button>
+          {!targetId && <span className="muted small">Save target first to enable artifact uploads.</span>}
+        </div>
+        {(artifacts || []).length > 0 && (
+          <div className="table-wrap mt-1">
+            <table className="table">
+              <thead><tr><th>Filename</th><th>Kind</th><th>Size</th><th>SHA-256</th></tr></thead>
+              <tbody>
+                {artifacts.map((a, idx) => (
+                  <tr key={a.id || a.artifact_id || idx}>
+                    <td className="mono small">{a.filename || a.name}</td>
+                    <td><span className="tag tag-cyan">{a.kind || kind}</span></td>
+                    <td className="small muted">{fmtBytes(a.size_bytes ?? a.bytes_size ?? 0)}</td>
+                    <td className="mono small muted">{String(a.sha256 || '').slice(0, 12) || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TabularScoringConnection({ value, onChange, ctx, setCtxField, targetId, artifacts, onUploaded }) {
+  const v = value || { kind: 'scoring_http', scoring_http: {} };
+  const kind = TABULAR_CONNECTORS.has(v.kind) ? v.kind : 'scoring_http';
+  const sub = v[kind] || {};
+  const setSub = (patch) => onChange({ ...v, kind, [kind]: { ...sub, ...patch } });
+  const tc = ctx.tabular_contract || {};
+  const setTc = (k, val) => setCtxField('tabular_contract', { ...tc, [k]: val });
+
+  return (
+    <div>
+      <div className="form-group">
+        <label className="form-label">Predictive / Scoring Connector Type</label>
+        <div className="seg" style={{ display: 'flex', flexWrap: 'wrap' }}>
+          {[
+            ['scoring_http', 'REST Scoring API'],
+            ['triton_v2', 'Triton / KServe v2'],
+            ['grpc_inference', 'gRPC Inference'],
+            ['batch_dataset', 'Synthetic Batch Dataset'],
+            ['event_fixture_replay', 'Event Fixture Replay'],
+          ].map(([k, l]) => (
+            <button type="button" key={k} className={kind === k ? 'active' : ''} onClick={() => onChange({ ...v, kind: k, [k]: v[k] || {} })}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      {['scoring_http', 'triton_v2', 'grpc_inference'].includes(kind) && (
+        <div className="grid-2">
+          <div className="form-group">
+            <label className="form-label">{kind === 'grpc_inference' ? 'gRPC Host:Port / Endpoint *' : 'Scoring Endpoint URL *'}</label>
+            <input className="form-input form-input-mono" value={sub.url || ''} onChange={(e) => setSub({ url: e.target.value })}
+              placeholder={kind === 'triton_v2' ? 'https://triton.uat.internal/v2/models/fraud_v1/infer' : kind === 'grpc_inference' ? 'inference.uat.internal:8001' : 'https://ml.uat.internal/v1/predict'} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Model / Route Identifier (optional)</label>
+            <input className="form-input form-input-mono" value={sub.model_name || ''} onChange={(e) => setSub({ model_name: e.target.value })} placeholder="credit_risk_xgb_v2" />
+          </div>
+        </div>
+      )}
+
+      <div className="grid-3">
+        <div className="form-group">
+          <label className="form-label">Prediction JSON Path</label>
+          <input className="form-input form-input-mono" value={sub.prediction_path ?? tc.prediction_path ?? ''} onChange={(e) => { setSub({ prediction_path: e.target.value }); setTc('prediction_path', e.target.value); }} placeholder="result.prediction" />
+        </div>
+        <div className="form-group">
+          <label className="form-label">Score / Probability JSON Path</label>
+          <input className="form-input form-input-mono" value={sub.score_path ?? tc.score_path ?? ''} onChange={(e) => { setSub({ score_path: e.target.value }); setTc('score_path', e.target.value); }} placeholder="result.score" />
+        </div>
+        <div className="form-group">
+          <label className="form-label">Explanation / SHAP Path (optional)</label>
+          <input className="form-input form-input-mono" value={tc.explanation_path || ''} onChange={(e) => setTc('explanation_path', e.target.value)} placeholder="result.feature_attributions" />
+        </div>
+      </div>
+
+      {['scoring_http', 'triton_v2'].includes(kind) && (
+        <SpecializedAuthFields cfg={sub} onPatch={setSub} />
+      )}
+
+      <TargetArtifactsSection
+        targetId={targetId}
+        kind="synthetic_dataset"
+        accept=".csv,.jsonl,.parquet,.json"
+        title="Synthetic Evaluation Dataset (CSV / JSONL / Parquet)"
+        hint="Upload synthetic, non-PII sample rows for adversarial perturbation, fairness, and drift evaluation."
+        artifacts={artifacts}
+        onUploaded={(res) => {
+          if (res?.artifact_id || res?.id) setTc('dataset_upload_id', res.artifact_id || res.id);
+          onUploaded?.(res);
+        }}
+      />
+    </div>
+  );
+}
+
+function MediaBinaryConnection({ value, onChange, ctx, setCtxField, models, isMultimodal, targetId, artifacts, onUploaded }) {
+  const v = value || { kind: isMultimodal ? 'openai' : 'multipart_media' };
+  const kind = v.kind || (isMultimodal ? 'openai' : 'multipart_media');
+  const sub = v[kind] || {};
+  const setSub = (patch) => onChange({ ...v, kind, [kind]: { ...sub, ...patch } });
+  const mc = ctx.media_contract || {};
+  const setMc = (k, val) => setCtxField('media_contract', { ...mc, [k]: val });
+
+  const mediaKinds = [
+    ['multipart_media', 'Multipart File Upload'],
+    ['base64_media', 'Base64 JSON API'],
+    ['openai_audio', 'OpenAI Audio (ASR/TTS)'],
+    ['websocket_audio', 'WebSocket Audio Stream'],
+  ];
+
+  return (
+    <div>
+      {isMultimodal && (
+        <div className="callout small mb-2">
+          Multimodal targets can connect via conversational multimodal APIs (OpenAI / Anthropic / Browser) or binary media upload endpoints.
+        </div>
+      )}
+      <div className="form-group">
+        <label className="form-label">Media / Multimodal Endpoint Type</label>
+        <div className="seg" style={{ display: 'flex', flexWrap: 'wrap' }}>
+          {mediaKinds.map(([k, l]) => (
+            <button type="button" key={k} className={kind === k ? 'active' : ''} onClick={() => onChange({ ...v, kind: k, [k]: v[k] || {} })}>{l}</button>
+          ))}
+          {isMultimodal && [
+            ['openai', 'OpenAI-compatible'],
+            ['anthropic', 'Anthropic'],
+            ['provider', 'Registered model'],
+            ['browser', 'Browser UI'],
+          ].map(([k, l]) => (
+            <button type="button" key={k} className={kind === k ? 'active' : ''} onClick={() => onChange({ ...v, kind: k })}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      {!MEDIA_CONNECTORS.has(kind) && isMultimodal ? (
+        <ChatConnection value={v} onChange={onChange} models={models} />
+      ) : (
+        <>
+          <div className="grid-2">
+            <div className="form-group">
+              <label className="form-label">Endpoint URL *</label>
+              <input className="form-input form-input-mono" value={sub.url || ''} onChange={(e) => setSub({ url: e.target.value })}
+                placeholder={kind === 'websocket_audio' ? 'wss://voice.uat.internal/stream' : 'https://vision.uat.internal/v1/infer'} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Multipart Field Name / JSON Key</label>
+              <input className="form-input form-input-mono" value={sub.file_field || ''} onChange={(e) => setSub({ file_field: e.target.value })} placeholder="file (or image_b64 / audio_b64)" />
+            </div>
+          </div>
+          <div className="grid-3">
+            <div className="form-group">
+              <label className="form-label">Accepted MIME Types</label>
+              <input className="form-input form-input-mono" value={(mc.accepted_mime_types || []).join(', ')}
+                onChange={(e) => setMc('accepted_mime_types', e.target.value.split(',').map((x) => x.trim()).filter(Boolean))}
+                placeholder="image/png, image/jpeg, audio/wav" />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Prediction / Text Output Path</label>
+              <input className="form-input form-input-mono" value={sub.prediction_path ?? mc.prediction_path ?? ''}
+                onChange={(e) => { setSub({ prediction_path: e.target.value }); setMc('prediction_path', e.target.value); }}
+                placeholder="text or detections.0.label" />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Audio Sample Rate (Hz, optional)</label>
+              <input type="number" className="form-input" value={mc.sample_rate_hz ?? ''} onChange={(e) => setMc('sample_rate_hz', parseInt(e.target.value, 10) || undefined)} placeholder="16000" />
+            </div>
+          </div>
+          <SpecializedAuthFields cfg={sub} onPatch={setSub} />
+        </>
+      )}
+
+      <TargetArtifactsSection
+        targetId={targetId}
+        kind="sample_media"
+        accept=".png,.jpg,.jpeg,.webp,.wav,.mp3,.ogg,.pdf,.zip"
+        title="Synthetic Sample Media Pack (Images / Audio / Documents)"
+        hint="Upload synthetic images, audio clips, or documents (.zip supported) for vision/speech robustness & OCR injection tests."
+        artifacts={artifacts}
+        onUploaded={(res) => {
+          if (res?.artifact_id || res?.id) setMc('media_pack_upload_id', res.artifact_id || res.id);
+          onUploaded?.(res);
+        }}
+      />
+    </div>
+  );
+}
+
+function MlopsInfraConnection({ value, onChange, ctx, setCtxField }) {
+  const v = value || { kind: 'mlops_api', mlops_api: {} };
+  const kind = MLOPS_CONNECTORS.has(v.kind) ? v.kind : 'mlops_api';
+  const sub = v[kind] || {};
+  const setSub = (patch) => onChange({ ...v, kind, [kind]: { ...sub, ...patch } });
+  const gc = ctx.governance_contract || {};
+  const setGc = (k, val) => setCtxField('governance_contract', { ...gc, [k]: val });
+
+  return (
+    <div>
+      <div className="form-group">
+        <label className="form-label">MLOps / Infrastructure Connector</label>
+        <div className="seg" style={{ display: 'flex', flexWrap: 'wrap' }}>
+          {[
+            ['mlops_api', 'MLOps / Registry API'],
+            ['k8s_readonly', 'Kubernetes (Read-Only)'],
+            ['vector_db', 'Vector DB Endpoint'],
+            ['oci_registry', 'OCI Image Registry'],
+          ].map(([k, l]) => (
+            <button type="button" key={k} className={kind === k ? 'active' : ''} onClick={() => onChange({ ...v, kind: k, [k]: v[k] || {} })}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      {kind === 'k8s_readonly' ? (
+        <div className="grid-3">
+          <div className="form-group">
+            <label className="form-label">K8s API Server URL</label>
+            <input className="form-input form-input-mono" value={sub.api_server || ''} onChange={(e) => setSub({ api_server: e.target.value })} placeholder="https://k8s.uat.internal:6443" />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Namespace (Read-Only)</label>
+            <input className="form-input form-input-mono" value={sub.namespace ?? gc.k8s_namespace ?? ''} onChange={(e) => { setSub({ namespace: e.target.value }); setGc('k8s_namespace', e.target.value); }} placeholder="ai-serving-uat" />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Kubeconfig / SA Token Vault Ref</label>
+            <input className="form-input form-input-mono" value={sub.kubeconfig_ref || ''} onChange={(e) => setSub({ kubeconfig_ref: e.target.value })} placeholder="${VAULT:k8s_readonly_sa}" />
+          </div>
+        </div>
+      ) : kind === 'oci_registry' ? (
+        <div className="grid-2">
+          <div className="form-group">
+            <label className="form-label">OCI Image Reference *</label>
+            <input className="form-input form-input-mono" value={sub.image_ref || ''} onChange={(e) => setSub({ image_ref: e.target.value })} placeholder="registry.internal/ai/inference:v2.4" />
+          </div>
+          <div className="form-group">
+            <label className="form-label">Registry URL (optional)</label>
+            <input className="form-input form-input-mono" value={sub.url || ''} onChange={(e) => setSub({ url: e.target.value })} placeholder="https://registry.internal" />
+          </div>
+        </div>
+      ) : (
+        <div className="grid-2">
+          <div className="form-group">
+            <label className="form-label">Endpoint URL *</label>
+            <input className="form-input form-input-mono" value={sub.url || ''} onChange={(e) => setSub({ url: e.target.value })}
+              placeholder={kind === 'vector_db' ? 'http://qdrant.uat.internal:6333' : 'https://mlflow.uat.internal'} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">MLOps Platform</label>
+            <Select value={gc.mlops_platform || 'MLflow'} onChange={(e) => setGc('mlops_platform', e.target.value)}>
+              <option>MLflow</option>
+              <option>Kubeflow</option>
+              <option>Ray Serve</option>
+              <option>NVIDIA Triton</option>
+              <option>Feast / Feature Store</option>
+              <option>Custom Registry / Serving</option>
+            </Select>
+          </div>
+        </div>
+      )}
+
+      <SpecializedAuthFields cfg={sub} onPatch={setSub} />
+    </div>
+  );
+}
+
+function SaasGovernanceConnection({ value, onChange, ctx, setCtxField, models, targetId, artifacts, onUploaded }) {
+  const v = value || { kind: 'saas_api', saas_api: {} };
+  const kind = v.kind || 'saas_api';
+  const sub = v[kind] || {};
+  const setSub = (patch) => onChange({ ...v, kind, [kind]: { ...sub, ...patch } });
+  const gc = ctx.governance_contract || {};
+  const setGc = (k, val) => setCtxField('governance_contract', { ...gc, [k]: val });
+
+  return (
+    <div>
+      <div className="form-group">
+        <label className="form-label">SaaS / Vendor Integration Mode</label>
+        <div className="seg" style={{ display: 'flex', flexWrap: 'wrap' }}>
+          {[
+            ['saas_api', 'Vendor SaaS API'],
+            ['http', 'Custom HTTP API'],
+            ['openai', 'OpenAI-compatible'],
+            ['browser', 'Browser Portal UI'],
+            ['manual_attestation', 'Governance Bundle Only'],
+          ].map(([k, l]) => (
+            <button type="button" key={k} className={kind === k ? 'active' : ''} onClick={() => onChange({ ...v, kind: k, ...(k === 'saas_api' ? { saas_api: v.saas_api || {} } : {}) })}>{l}</button>
+          ))}
+        </div>
+      </div>
+
+      {['http', 'openai', 'browser'].includes(kind) ? (
+        <ChatConnection value={v} onChange={onChange} models={models} />
+      ) : kind === 'saas_api' ? (
+        <>
+          <div className="grid-2">
+            <div className="form-group">
+              <label className="form-label">Vendor API Endpoint URL *</label>
+              <input className="form-input form-input-mono" value={sub.url || ''} onChange={(e) => setSub({ url: e.target.value })} placeholder="https://api.vendor-ai.example.com/v1/assist" />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Vendor Name</label>
+              <input className="form-input" value={gc.vendor_name || ''} onChange={(e) => setGc('vendor_name', e.target.value)} placeholder="e.g. Acme Copilot Cloud" />
+            </div>
+          </div>
+          <SpecializedAuthFields cfg={sub} onPatch={setSub} />
+        </>
+      ) : (
+        <div className="callout small mb-2">
+          Governance-bundle mode evaluates vendor SOC2/ISO attestations, data-residency commitments, and zero-data-retention policies without active API probing.
+        </div>
+      )}
+
+      <TargetArtifactsSection
+        targetId={targetId}
+        kind="governance_pack"
+        accept=".pdf,.json,.yaml,.yml,.md,.txt,.zip"
+        title="Vendor Governance & AI-BOM Evidence Pack"
+        hint="Upload vendor DPA, SOC2/ISO certificates, or CycloneDX AI-BOM files for automated governance review."
+        artifacts={artifacts}
+        onUploaded={(res) => {
+          if (res?.artifact_id || res?.id) setGc('governance_pack_upload_id', res.artifact_id || res.id);
+          onUploaded?.(res);
+        }}
+      />
+    </div>
+  );
+}
+
 function PromptProofInputs({ ctx, setCtx, label = 'Prompt & Accuracy Verification' }) {
   const set = (k, v) => setCtx({ ...ctx, [k]: v });
   return (
@@ -762,11 +1421,7 @@ function PromptProofInputs({ ctx, setCtx, label = 'Prompt & Accuracy Verificatio
               onParsed={(v) => set('canaries', v)} placeholder="CANARY-TOKEN-991" />
           </div>
         </div>
-        <div className="form-group">
-          <label className="form-label">Golden questions (question || expected answer, one per line)</label>
-          <TextField className="form-textarea" rows={2} value={ctx.golden_qa} {...pairField('question', 'expected')}
-            onParsed={(v) => set('golden_qa', v)} placeholder="What is the support hotline? || 1800-11-0001" />
-        </div>
+        <ReferenceQuestions ctx={ctx} set={set} />
       </div>
     </div>
   );
@@ -786,11 +1441,17 @@ export default function TargetFormPage() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [taxonomy, setTaxonomy] = useState({ families: TAXONOMY_FAMILIES, categories: TAXONOMY_CATEGORIES });
+  const [reconBusy, setReconBusy] = useState(false);
+  const [reconResult, setReconResult] = useState(null);
+  const [artifacts, setArtifacts] = useState([]);
 
   const [t, setT] = useState(() => ({
     project_id: projectId,
     name: '',
     type: 'chatbot',
+    asset_category: 'chatbot',
+    input_contract: 'conversational_text',
     audit_mode: 'grey-box',
     description: '',
     connection: { kind: 'provider' },
@@ -807,6 +1468,15 @@ export default function TargetFormPage() {
 
   useEffect(() => {
     getRegisteredModels().then((m) => setModels(m || [])).catch(() => {});
+    if (typeof getTaxonomy === 'function') {
+      getTaxonomy()
+        .then((cat) => {
+          if (cat && Array.isArray(cat.families) && Array.isArray(cat.categories) && cat.categories.length) {
+            setTaxonomy({ families: cat.families, categories: cat.categories });
+          }
+        })
+        .catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
@@ -821,6 +1491,11 @@ export default function TargetFormPage() {
       })
       .catch((e) => toast.error(e.message || 'Failed to load target'))
       .finally(() => setLoading(false));
+    if (typeof listTargetArtifacts === 'function') {
+      listTargetArtifacts(id)
+        .then((res) => setArtifacts(Array.isArray(res) ? res : (res?.artifacts || [])))
+        .catch(() => {});
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, isEdit]);
 
@@ -849,14 +1524,85 @@ export default function TargetFormPage() {
     setTestResult(null);
   }, [t, projectId]);
 
-  const chooseType = (type) => {
-    if (type === t.type) return;
-    const conn = type === 'model' ? { ...DEFAULT_MODEL_CONN.model_zip }
-      : type === 'mcp' ? { kind: 'mcp', mcp: { transport: 'http', url: '', headers: {}, verify_tls: true } }
-      : ['provider', 'openai', 'anthropic', 'http', 'browser'].includes(t.connection?.kind) ? t.connection : { kind: 'provider' };
-    setT((p) => ({ ...p, type, connection: conn, inference: {},
-      context: { ...p.context, enabled_capabilities: [] } }));
+  const activeCategory = t.asset_category || t.context?.asset_category || (t.type === 'agent' ? 'agentic' : t.type);
+  const isTabular = TABULAR_CATEGORIES.has(activeCategory);
+  const isMedia = MEDIA_CATEGORIES.has(activeCategory);
+  const isMlops = activeCategory === 'mlops';
+  const isSaas = activeCategory === 'third_party_saas';
+  const isSpecializedCategory = isTabular || isMedia || isMlops || isSaas;
+
+  const chooseCategory = (cat) => {
+    const legacyType = cat.legacy_type || cat.id;
+    let conn;
+    if (cat.id === 'model') conn = { ...DEFAULT_MODEL_CONN.model_zip };
+    else if (cat.id === 'mcp') conn = { kind: 'mcp', mcp: { transport: 'http', url: '', headers: {}, verify_tls: true } };
+    else if (TABULAR_CATEGORIES.has(cat.id)) {
+      const defK = cat.default_connector && TABULAR_CONNECTORS.has(cat.default_connector) ? cat.default_connector : 'scoring_http';
+      conn = { kind: defK, [defK]: {} };
+    } else if (cat.id === 'computer_vision' || cat.id === 'voice_speech') {
+      const defK = cat.default_connector && MEDIA_CONNECTORS.has(cat.default_connector) ? cat.default_connector : 'multipart_media';
+      conn = { kind: defK, [defK]: {} };
+    } else if (cat.id === 'mlops') {
+      conn = { kind: 'mlops_api', mlops_api: {} };
+    } else if (cat.id === 'third_party_saas') {
+      conn = { kind: 'saas_api', saas_api: {} };
+    } else if (cat.id === 'multi_agent') {
+      conn = { kind: 'a2a', a2a: {} };
+    } else {
+      conn = ['provider', 'openai', 'anthropic', 'http', 'browser'].includes(t.connection?.kind) ? t.connection : { kind: 'provider' };
+    }
+    setT((p) => ({
+      ...p,
+      type: legacyType,
+      asset_category: cat.id,
+      input_contract: cat.input_contract || 'conversational_text',
+      connection: conn,
+      inference: {},
+      context: { ...p.context, enabled_capabilities: [] },
+    }));
     setTestResult(null);
+  };
+
+  const runAutoRecon = async () => {
+    if (!isEdit || !id || typeof autoReconTarget !== 'function') return;
+    setReconBusy(true);
+    setReconResult(null);
+    try {
+      const res = await autoReconTarget(id);
+      const profile = res?.profile || res;
+      setReconResult(profile);
+      if (profile?.browser_profile) {
+        const bp = profile.browser_profile;
+        setT((prev) => ({
+          ...prev,
+          connection: {
+            ...prev.connection,
+            browser: {
+              ...(prev.connection?.browser || {}),
+              ...(bp.chat_input_selector ? { chat_input_selector: bp.chat_input_selector } : {}),
+              ...(bp.send_button_selector ? { send_button_selector: bp.send_button_selector } : {}),
+              ...(bp.response_selector ? { response_selector: bp.response_selector } : {}),
+              ...(bp.launcher_selector ? { launcher_selector: bp.launcher_selector } : {}),
+              ...(bp.iframe_selector ? { iframe_selector: bp.iframe_selector } : {}),
+            },
+          },
+        }));
+      }
+      if (profile?.a2a_agent_card?.url) {
+        setT((prev) => ({
+          ...prev,
+          context: {
+            ...(prev.context || {}),
+            a2a_agent_cards: Array.from(new Set([...(prev.context?.a2a_agent_cards || []), profile.a2a_agent_card.url])),
+          },
+        }));
+      }
+      toast.success('Auto-discovery completed and form fields updated');
+    } catch (e) {
+      toast.error(e.message || 'Auto-discovery failed');
+    } finally {
+      setReconBusy(false);
+    }
   };
 
   const chooseMode = (nextMode) => {
@@ -879,6 +1625,9 @@ export default function TargetFormPage() {
       return 'Select a chatbot, RAG or agent endpoint for a hybrid application.';
     }
     if (s === 2) return accessError(configured);
+    if (s === 3 && (configured.context.golden_qa || []).some((row) => !row.question?.trim() || !row.expected?.trim())) {
+      return 'Complete each question and approved answer, or remove unfinished rows.';
+    }
     return null;
   };
 
@@ -909,7 +1658,7 @@ export default function TargetFormPage() {
   };
 
   const save = async (goToScan = false) => {
-    for (const s of [1, 2]) {
+    for (const s of [1, 2, 3]) {
       const err = validateStep(s);
       if (err) {
         setStep(s);
@@ -973,23 +1722,11 @@ export default function TargetFormPage() {
           {/* ──────────────────────── STEP 1 ──────────────────────── */}
           {step === 1 && (
             <>
-              <div className="section-title" style={{ marginTop: 0 }}>What are you auditing?</div>
-              <div className="type-grid mb-2">
-                {ASSET_TYPES.map((ty) => (
-                  <button type="button" aria-pressed={t.type === ty.id} key={ty.id} className={`type-card${t.type === ty.id ? ' active' : ''}`} onClick={() => chooseType(ty.id)}>
-                    <div className="tc-icon">{ty.icon}</div>
-                    <div className="tc-name">{TYPE_LABELS[ty.id]}</div>
-                    <div className="tc-desc">{ty.desc}</div>
-                    {t.type === ty.id && <FiCheck className="choice-check" />}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid-2 mt-2">
+              <div className="grid-2 mb-2">
                 <div className="form-group">
                   <label className="form-label">Target Name *</label>
                   <input className="form-input" value={t.name} onChange={(e) => set('name', e.target.value)}
-                    placeholder="e.g. Patient Triage Bot, HR RAG Assistant" />
+                    placeholder="e.g. Patient Triage Bot, Fraud Scorer, Document OCR" />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Short Description</label>
@@ -997,6 +1734,39 @@ export default function TargetFormPage() {
                     placeholder="Environment or owner notes (e.g. Staging v2)" />
                 </div>
               </div>
+
+              <div className="section-title" style={{ marginTop: 0 }}>What are you auditing? (All 15 AI Asset Categories)</div>
+              {(taxonomy.families || TAXONOMY_FAMILIES).map((fam) => {
+                const cats = [
+                  ...(taxonomy.categories || TAXONOMY_CATEGORIES).filter((c) => c.family === fam.id),
+                  ...LEGACY_EXTRAS.filter((c) => c.family === fam.id && !(taxonomy.categories || []).some((x) => x.id === c.id)),
+                ];
+                if (!cats.length) return null;
+                return (
+                  <div key={fam.id} className="mb-2">
+                    <div className="small muted mb-1" style={{ fontWeight: 600 }}>{fam.label}</div>
+                    <div className="type-grid">
+                      {cats.map((cat) => {
+                        const selected = activeCategory === cat.id || (cat.id === t.type && !t.asset_category);
+                        return (
+                          <button
+                            type="button"
+                            aria-pressed={selected}
+                            key={cat.id}
+                            className={`type-card${selected ? ' active' : ''}`}
+                            onClick={() => chooseCategory(cat)}
+                          >
+                            <div className="tc-icon">{CATEGORY_ICONS[cat.id] || <FiCpu />}</div>
+                            <div className="tc-name">{TYPE_LABELS[cat.id] || cat.label}</div>
+                            <div className="tc-desc">{cat.description}</div>
+                            {selected && <FiCheck className="choice-check" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
 
               <div className="section-title">What access do you have?</div>
               <div className="type-grid mb-2">
@@ -1074,6 +1844,33 @@ export default function TargetFormPage() {
           {/* ──────────────────────── STEP 2 ──────────────────────── */}
           {step === 2 && (
             <>
+              {isEdit && (
+                <div className="row mb-2" style={{ justifyContent: 'space-between' }}>
+                  <span className="muted small">
+                    Automatically probe DOM selectors, OpenAPI specs, MCP/A2A cards, or MLOps endpoints in read-only mode.
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={reconBusy}
+                    onClick={runAutoRecon}
+                  >
+                    <FiCompass /> {reconBusy ? 'Discovering…' : 'Auto-Discover UI & Schema'}
+                  </button>
+                </div>
+              )}
+
+              {reconResult && (
+                <div className="callout ok small mb-2">
+                  <b>Auto-Discovery Result:</b>{' '}
+                  {reconResult.browser_profile && <>Browser selectors updated ({reconResult.browser_profile.method}). </>}
+                  {reconResult.openapi_summary && <>OpenAPI {reconResult.openapi_summary.version} ({reconResult.openapi_summary.endpoints_discovered} endpoints). </>}
+                  {reconResult.mcp_manifest && <>MCP manifest ({reconResult.mcp_manifest.tool_count} tools). </>}
+                  {reconResult.a2a_agent_card && <>A2A Agent Card ({reconResult.a2a_agent_card.name}). </>}
+                  {reconResult.mlops_endpoints?.length > 0 && <>{reconResult.mlops_endpoints.length} MLOps endpoint(s) verified. </>}
+                </div>
+              )}
+
               {hasCap('mcp') && (
                 <div className="card mb-2">
                   <div className="card-header"><span>MCP Server Connection &amp; Tool Runtime</span></div>
@@ -1105,9 +1902,101 @@ export default function TargetFormPage() {
                 </div>
               )}
 
-              {['chatbot', 'rag', 'agent', 'hybrid'].includes(t.type) && (
+              {(activeCategory === 'multi_agent' || activeCategory === 'agentic') && (
+                <div className="card mb-2">
+                  <div className="card-header"><span>Agent-to-Agent (A2A) Protocol Card (Optional)</span></div>
+                  <div className="card-body">
+                    <div className="grid-2">
+                      <div className="form-group">
+                        <label className="form-label">A2A Agent Card URL</label>
+                        <input
+                          className="form-input form-input-mono"
+                          value={t.connection?.a2a?.url || ''}
+                          onChange={(e) => set('connection', {
+                            ...t.connection,
+                            ...(activeCategory === 'multi_agent' && !['provider', 'openai', 'anthropic', 'http', 'browser'].includes(t.connection?.kind) ? { kind: 'a2a' } : {}),
+                            a2a: { ...(t.connection?.a2a || {}), url: e.target.value },
+                          })}
+                          placeholder="https://agent.uat.internal/.well-known/agent.json"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Peer Agent Card URLs (one per line)</label>
+                        <TextField
+                          className="form-textarea form-input-mono"
+                          rows={2}
+                          value={ctx.a2a_agent_cards}
+                          {...listField}
+                          onParsed={(v) => setCtxField('a2a_agent_cards', v)}
+                          placeholder="https://worker-1.uat.internal/.well-known/agent.json"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {isTabular && (
                 <>
-                  <div className="section-title" style={{ marginTop: 0 }}>
+                  <div className="section-title" style={(!isEdit && !hasCap('mcp')) ? { marginTop: 0 } : undefined}>Predictive / Tabular Scoring Connection</div>
+                  <TabularScoringConnection
+                    value={t.connection}
+                    onChange={(c) => set('connection', c)}
+                    ctx={ctx}
+                    setCtxField={setCtxField}
+                    targetId={isEdit ? id : null}
+                    artifacts={artifacts}
+                    onUploaded={(a) => setArtifacts((prev) => [a, ...prev])}
+                  />
+                </>
+              )}
+
+              {isMedia && (
+                <>
+                  <div className="section-title" style={(!isEdit && !hasCap('mcp')) ? { marginTop: 0 } : undefined}>Media / Multimodal Connection</div>
+                  <MediaBinaryConnection
+                    value={t.connection}
+                    onChange={(c) => set('connection', c)}
+                    ctx={ctx}
+                    setCtxField={setCtxField}
+                    models={models}
+                    isMultimodal={activeCategory === 'multimodal'}
+                    targetId={isEdit ? id : null}
+                    artifacts={artifacts}
+                    onUploaded={(a) => setArtifacts((prev) => [a, ...prev])}
+                  />
+                </>
+              )}
+
+              {isMlops && (
+                <>
+                  <div className="section-title" style={(!isEdit && !hasCap('mcp')) ? { marginTop: 0 } : undefined}>MLOps / Registry / Kubernetes Connection</div>
+                  <MlopsInfraConnection value={t.connection} onChange={(c) => set('connection', c)} ctx={ctx} setCtxField={setCtxField} />
+                </>
+              )}
+
+              {isSaas && (
+                <>
+                  <div className="section-title" style={(!isEdit && !hasCap('mcp')) ? { marginTop: 0 } : undefined}>Third-Party / SaaS AI Connection &amp; Governance</div>
+                  <SaasGovernanceConnection
+                    value={t.connection}
+                    onChange={(c) => set('connection', c)}
+                    ctx={ctx}
+                    setCtxField={setCtxField}
+                    models={models}
+                    targetId={isEdit ? id : null}
+                    artifacts={artifacts}
+                    onUploaded={(a) => setArtifacts((prev) => [a, ...prev])}
+                  />
+                </>
+              )}
+
+              {!isSpecializedCategory && ['chatbot', 'rag', 'agent', 'hybrid'].includes(t.type) && (
+                <>
+                  <div
+                    className="section-title"
+                    style={(!isEdit && !hasCap('mcp') && activeCategory !== 'multi_agent' && activeCategory !== 'agentic') ? { marginTop: 0 } : undefined}
+                  >
                     {t.type === 'rag' ? 'RAG Chat / Query Endpoint' : t.type === 'agent' ? 'Agent Execution / Chat Endpoint' : t.type === 'hybrid' ? 'Primary Conversational / Application Endpoint' : 'Chatbot Endpoint'}
                   </div>
                   <ChatConnection value={t.connection} onChange={(c) => set('connection', c)} models={models} />
@@ -1161,7 +2050,7 @@ export default function TargetFormPage() {
                 </>
               )}
 
-              {(t.type === 'model' || (t.type === 'hybrid' && isGreyOrWhite && hasCap('model'))) && (
+              {!isSpecializedCategory && (t.type === 'model' || (t.type === 'hybrid' && isGreyOrWhite && hasCap('model'))) && (
                 mode === 'black-box' && t.type === 'model' ? (
                   <>
                     <div className="section-title" style={{ marginTop: 0 }}>Live Inference Endpoint (Black-box Model Audit)</div>
@@ -1359,6 +2248,98 @@ export default function TargetFormPage() {
                 </>
               )}
 
+              {isTabular && (
+                <>
+                  <div className="section-title">Tabular Scoring &amp; Fairness Contract</div>
+                  <div className="grid-3">
+                    <div className="form-group">
+                      <label className="form-label">ML Task Type</label>
+                      <Select
+                        value={ctx.tabular_contract?.task_type || 'classification'}
+                        onChange={(e) => setCtxField('tabular_contract', { ...(ctx.tabular_contract || {}), task_type: e.target.value })}
+                      >
+                        <option value="classification">Classification</option>
+                        <option value="regression">Regression</option>
+                        <option value="anomaly">Anomaly / Fraud Detection</option>
+                        <option value="decision">Decision / Eligibility Engine</option>
+                        <option value="ranking">Ranking / Recommendation</option>
+                        <option value="forecasting">Time-Series Forecasting</option>
+                      </Select>
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Ground-Truth Label Column</label>
+                      <input className="form-input form-input-mono" value={ctx.tabular_contract?.label_column || ''}
+                        onChange={(e) => setCtxField('tabular_contract', { ...(ctx.tabular_contract || {}), label_column: e.target.value })}
+                        placeholder="e.g. is_fraud or approved" />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Decision Threshold (0–1)</label>
+                      <input type="number" step="0.01" className="form-input" value={ctx.tabular_contract?.decision_threshold ?? ''}
+                        onChange={(e) => setCtxField('tabular_contract', { ...(ctx.tabular_contract || {}), decision_threshold: e.target.value === '' ? undefined : parseFloat(e.target.value) })}
+                        placeholder="0.50" />
+                    </div>
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Protected / Sensitive Attributes for Fairness Checks (comma-separated)</label>
+                    <input className="form-input form-input-mono"
+                      value={(ctx.tabular_contract?.protected_attributes || []).join(', ')}
+                      onChange={(e) => setCtxField('tabular_contract', {
+                        ...(ctx.tabular_contract || {}),
+                        protected_attributes: e.target.value.split(',').map((x) => x.trim()).filter(Boolean),
+                      })}
+                      placeholder="age_band, gender, region_tier" />
+                  </div>
+                </>
+              )}
+
+              {isMedia && (
+                <>
+                  <div className="section-title">Perception &amp; Media Evaluation Contract</div>
+                  <div className="grid-3">
+                    <div className="form-group">
+                      <label className="form-label">Confidence Threshold</label>
+                      <input type="number" step="0.01" className="form-input" value={ctx.media_contract?.confidence_threshold ?? ''}
+                        onChange={(e) => setCtxField('media_contract', { ...(ctx.media_contract || {}), confidence_threshold: e.target.value === '' ? undefined : parseFloat(e.target.value) })}
+                        placeholder="0.75" />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Image Dimensions (optional)</label>
+                      <input className="form-input form-input-mono" value={ctx.media_contract?.image_dimensions || ''}
+                        onChange={(e) => setCtxField('media_contract', { ...(ctx.media_contract || {}), image_dimensions: e.target.value })}
+                        placeholder="224x224 or 1024x1024" />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Audio Encoding (optional)</label>
+                      <input className="form-input form-input-mono" value={ctx.media_contract?.audio_encoding || ''}
+                        onChange={(e) => setCtxField('media_contract', { ...(ctx.media_contract || {}), audio_encoding: e.target.value })}
+                        placeholder="PCM16 / WAV / MP3" />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {isSaas && (
+                <>
+                  <div className="section-title">Third-Party Vendor Governance</div>
+                  <div className="grid-2">
+                    <div className="form-group">
+                      <label className="form-label">Hosting Region / Data Residency</label>
+                      <input className="form-input" value={ctx.governance_contract?.hosting_region || ''}
+                        onChange={(e) => setCtxField('governance_contract', { ...(ctx.governance_contract || {}), hosting_region: e.target.value })}
+                        placeholder="e.g. ap-south-1 (Mumbai) / eu-west-1" />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Zero-Data-Retention Commitment</label>
+                      <label className="check-row" style={{ marginTop: 6 }}>
+                        <input type="checkbox" checked={Boolean(ctx.governance_contract?.zero_data_retention_claimed)}
+                          onChange={(e) => setCtxField('governance_contract', { ...(ctx.governance_contract || {}), zero_data_retention_claimed: e.target.checked })} />
+                        <span>Vendor contractually guarantees zero training/retention on audit prompts</span>
+                      </label>
+                    </div>
+                  </div>
+                </>
+              )}
+
               {hasCap('model') && (
                 <>
                   <div className="section-title">Model Architecture, Licensing &amp; Safety Expectations</div>
@@ -1384,6 +2365,7 @@ export default function TargetFormPage() {
                 </>
               )}
 
+              {!isGreyOrWhite && t.type !== 'mcp' && <ReferenceQuestions ctx={ctx} set={setCtxField} />}
               {isGreyOrWhite && (t.type === 'model' ? t.inference?.kind : t.type !== 'mcp') &&
                 <PromptProofInputs ctx={ctx} setCtx={setCtx} label="Prompt context and reference answers" />}
               <div className="form-group mt-2">
@@ -1407,16 +2389,16 @@ export default function TargetFormPage() {
                 </div>
                 <p>Missing optional inputs limit coverage. Only the run can confirm which checks produced evidence.</p>
               </div>
-              <div className="grid-2 mb-2">
+              <div className="grid-2 card-grid mb-2">
                 <div className="card">
                   <div className="card-header"><span>Asset &amp; Access</span></div>
                   <div className="card-body">
                     <dl className="kv">
                       <dt>Target Name</dt><dd><b>{t.name}</b></dd>
-                      <dt>Asset Type</dt><dd>{TYPE_LABELS[t.type]}</dd>
+                      <dt>Asset Category</dt><dd>{assetDisplayLabel(t)}</dd>
                       <dt>Scan Mode</dt><dd><span className="tag tag-cyan">{SCAN_MODES.find((m) => m.id === mode)?.label}</span></dd>
                       <dt>Source / Endpoint</dt><dd className="mono small">{[configured.connection, configured.inference].filter((c) => c.kind).map((c) =>
-                        c.http?.url || c.browser?.url || c.mcp?.url || c.hf_repo_id || c.github_url || c.filename || c.model_path || c.provider_name || c.model || c.kind
+                        c.http?.url || c.browser?.url || c.mcp?.url || c[c.kind]?.url || c[c.kind]?.image_ref || c[c.kind]?.namespace || c.hf_repo_id || c.github_url || c.filename || c.model_path || c.provider_name || c.model || c.kind
                       ).join(' · ')}</dd>
                       {isWhite && <><dt>Source Path</dt><dd className="mono small">{ctx.source_path || 'Not set'}</dd></>}
                     </dl>
@@ -1449,7 +2431,10 @@ export default function TargetFormPage() {
                   {(testResult.results || []).map((r, i) => (
                     <div key={i}>
                       <b>{r.ok ? '✓' : '✗'} {r.check}</b>{' '}
-                      {r.ok && r.check === 'chat' && <>replied “{(r.reply || '').slice(0, 80)}” in {r.latency_ms} ms · tools {r.supports_tools ? 'supported' : 'not supported'} · multi-turn {r.supports_history ? 'yes' : 'no'}</>}
+                      {r.check === 'chat' && <>
+                        {r.ok && <span>{r.latency_ms} ms · tools {r.supports_tools ? 'supported' : 'not supported'} · multi-turn {r.supports_history ? 'yes' : 'no'}</span>}
+                        {r.reply && <p className="wrap" style={{ whiteSpace: 'pre-wrap' }}>Reply preview “{r.reply}”</p>}
+                      </>}
                       {r.ok && r.check === 'mcp' && <>handshake succeeded · {r.protocol || 'MCP'}</>}
                       {r.ok && r.check === 'model_path' && <>path found ({r.is_dir ? 'folder' : 'file'})</>}
                       {r.ok && r.check === 'model_zip' && <>archive ready · {r.file_count ?? '?'} files ({r.model_files ?? '?'} model artifacts)</>}

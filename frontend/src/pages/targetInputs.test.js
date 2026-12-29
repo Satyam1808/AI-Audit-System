@@ -15,6 +15,12 @@ test('switching to black box drops hidden RAG, prompt and artifact inputs', () =
   expect(accessError(data)).toBeNull();
 });
 
+test('black-box reference answers survive saving a chatbot and stay out of artifact-only targets', () => {
+  const context = { golden_qa: [{ question: 'Hours?', expected: '9 to 5' }], reference_match: 'exact', reference_source: 'Office hours' };
+  expect(targetPayload({ ...app, audit_mode: 'black-box', context }).context).toEqual(context);
+  expect(targetPayload({ ...app, type: 'model', inference: {}, context }).context).toEqual({});
+});
+
 test('model inference uses the same required fields as a chat endpoint', () => {
   const model = { ...app, type: 'model', connection: { kind: 'model_zip' }, inference: { kind: 'openai' } };
   expect(accessError(targetPayload(model))).toMatch(/model name/i);

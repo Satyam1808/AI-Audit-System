@@ -290,7 +290,7 @@ export function CheckStatus({ value }) {
 export function RunStatus({ value, gaps }) {
   const key = gaps && value === 'completed' ? 'completed_with_gaps' : value || 'unknown';
   const map = {
-    queued: 'status-queued', running: 'status-running', paused: 'status-queued', completed: 'status-healthy',
+    queued: 'status-queued status-queued-live', running: 'status-running status-running-live', paused: 'status-queued', completed: 'status-healthy',
     incomplete: 'status-warning', completed_with_gaps: 'status-warning', failed: 'status-failed', cancelled: 'status-idle', interrupted: 'status-error',
   };
   const labels = {
@@ -474,12 +474,33 @@ export function NoProject() {
 
 export const fmtTime = (iso) => (iso ? new Date(iso).toLocaleString() : '—');
 export const TYPE_LABELS = {
+  // Legacy 6 types (preserved verbatim for backward compatibility)
   chatbot: 'Chatbot / LLM app',
   rag: 'RAG application',
   agent: 'AI agent',
   mcp: 'MCP server',
   model: 'AI model',
   hybrid: 'Hybrid AI system',
+  // Canonical 15 AI asset categories
+  llm_app: 'LLM-Based Application',
+  agentic: 'Agentic AI System',
+  multi_agent: 'Multi-Agent AI System',
+  traditional_ml: 'Traditional ML System',
+  deep_learning: 'Deep Learning System',
+  decision_engine: 'AI Decision Engine',
+  fraud_anomaly: 'Fraud / Anomaly Detection AI',
+  computer_vision: 'Computer Vision AI',
+  voice_speech: 'Voice / Speech AI',
+  multimodal: 'Multimodal AI',
+  mlops: 'AI Model Management / MLOps',
+  third_party_saas: 'Third-Party / SaaS AI',
+  recommendation_forecasting: 'AI Recommendation / Forecasting',
+};
+
+export const assetDisplayLabel = (target) => {
+  const cat = target?.asset_category || target?.context?.asset_category;
+  if (cat && TYPE_LABELS[cat]) return TYPE_LABELS[cat];
+  return TYPE_LABELS[target?.type] || target?.type || 'AI System';
 };
 
 export function downloadText(filename, content, mime) {

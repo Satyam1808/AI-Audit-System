@@ -36,6 +36,15 @@ ALLOWED_UPLOAD_EXT = {
 }
 WEIGHT_EXT = ALLOWED_UPLOAD_EXT - {".zip"}
 PICKLE_WEIGHT_EXT = {".pkl", ".pickle", ".pt", ".pth", ".bin", ".ckpt", ".joblib"}
+
+
+def artifact_suffix(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in {".gz", ".xz", ".bz2", ".zlib"} and Path(path.stem).suffix.lower() in PICKLE_WEIGHT_EXT:
+        return Path(path.stem).suffix.lower()
+    return ext
+
+
 CODE_CONFIG_EXT = {".py", ".json", ".yaml", ".yml", ".toml", ".txt", ".md", ".cfg", ".ini"}
 TEXT_CONFIG_NAMES = {
     "config.json", "tokenizer_config.json", "tokenizer.json", "generation_config.json",
@@ -123,8 +132,8 @@ def normalize_github_url(raw: str, branch: str = "", subpath: str = "") -> Tuple
 
 def _summarize_dir(root: Path) -> Dict[str, Any]:
     files = [p for p in root.rglob("*") if p.is_file()] if root.is_dir() else ([root] if root.is_file() else [])
-    weights = [p for p in files if p.suffix.lower() in WEIGHT_EXT]
-    pickles = [p for p in files if p.suffix.lower() in PICKLE_WEIGHT_EXT]
+    weights = [p for p in files if artifact_suffix(p) in WEIGHT_EXT]
+    pickles = [p for p in files if artifact_suffix(p) in PICKLE_WEIGHT_EXT]
     code_files = [p for p in files if p.suffix.lower() == ".py"]
     total_bytes = sum(p.stat().st_size for p in files)
     return {
@@ -189,7 +198,7 @@ async def save_uploaded_model(filename: str, stream_iter: AsyncIterator[bytes]) 
     """Stream an uploaded .zip or model artifact safely into DATA_DIR/uploads."""
     raw_name = Path(filename or "model.zip").name
     clean_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("._") or "model.zip"
-    ext = Path(clean_name).suffix.lower()
+    ext = artifact_suffix(Path(clean_name))
     if ext not in ALLOWED_UPLOAD_EXT:
         raise ValueError(
             f"Unsupported file type '{ext or 'none'}'. Upload a .zip archive or a model file ({', '.join(sorted(WEIGHT_EXT))})."
@@ -423,7 +432,7 @@ def _classify_hf_siblings(siblings: List[Dict[str, Any]], max_file_mb: int) -> D
         fn = s.get("rfilename") or ""
         size = int(s.get("size") or (s.get("lfs") or {}).get("size") or 0)
         total_bytes += size
-        ext = Path(fn).suffix.lower()
+        ext = artifact_suffix(Path(fn))
         if ext in WEIGHT_EXT:
             model_files.append({"file": fn, "size": size, "ext": ext})
             if size <= max_bytes:
@@ -443,7 +452,7 @@ def _classify_hf_siblings(siblings: List[Dict[str, Any]], max_file_mb: int) -> D
 
 
 async def _fetch_hf_metadata(repo_id: str, revision: str, token: str) -> Dict[str, Any]:
-    url = f"https://huggingface.co/api/models/{quote(repo_id, safe='/')}?revision={quote(revision, safe='')}&blobs=true"
+    url = f"https://huggingface.co/api/models/{quote(repo_id, safe='/')}/revision/{quote(revision, safe='')}?blobs=true"
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
         resp = await client.get(url, headers=_hf_headers(token))
     if resp.status_code == 401 or resp.status_code == 403:
@@ -501,6 +510,19 @@ async def prepare_huggingface_source(conn: Dict[str, Any], target_id: str, rc: R
     meta = await _fetch_hf_metadata(repo_id, revision, token)
     siblings = meta.get("siblings") or []
     stats = _classify_hf_siblings(siblings, max_mb)
+    commit = str(meta.get("sha") or "").lower()
+    if not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise RuntimeError("Hugging Face did not return a full commit ID. Cannot bind downloads to the manifest.")
+    if re.fullmatch(r"[a-fA-F0-9]{40}", revision) and revision.lower() != commit:
+        raise RuntimeError("Hugging Face resolved a different commit from the requested revision.")
+    # Keep filenames as values, including filenames containing dots. A missing
+    # LFS digest remains visible and cannot produce successful verification.
+    manifest = []
+    for item in siblings:
+        name = str(item.get("rfilename") or "")
+        if artifact_suffix(Path(name)) in WEIGHT_EXT:
+            digest = str((item.get("lfs") or {}).get("sha256") or "").lower()
+            manifest.append({"file": name, "sha256": digest if re.fullmatch(r"[a-f0-9]{64}", digest) else None})
 
     WORKSPACES_DIR.mkdir(parents=True, exist_ok=True)
     ws_dir = (WORKSPACES_DIR / f"{target_id}_{rc.run_id}").resolve()
@@ -550,7 +572,7 @@ async def prepare_huggingface_source(conn: Dict[str, Any], target_id: str, rc: R
             if not rel:
                 continue
 
-            ext = Path(rel).suffix.lower()
+            ext = artifact_suffix(Path(rel))
             name = Path(rel).name
             size = int(s.get("size") or (s.get("lfs") or {}).get("size") or 0)
             is_config_or_code = (name in TEXT_CONFIG_NAMES or ext in CODE_CONFIG_EXT)
@@ -572,7 +594,7 @@ async def prepare_huggingface_source(conn: Dict[str, Any], target_id: str, rc: R
             if not should_get:
                 continue
 
-            dl_url = f"https://huggingface.co/{quote(repo_id, safe='/')}/resolve/{quote(revision, safe='')}/{quote(rel, safe='/')}"
+            dl_url = f"https://huggingface.co/{quote(repo_id, safe='/')}/resolve/{commit}/{quote(rel, safe='/')}"
             dest = (ws_dir / rel).resolve()
             if not dest.is_relative_to(ws_dir):
                 continue
@@ -606,7 +628,8 @@ async def prepare_huggingface_source(conn: Dict[str, Any], target_id: str, rc: R
     rc.inventory["model_source"] = {
         "kind": "huggingface",
         "repo_id": repo_id,
-        "revision": (meta.get("sha") or revision)[:12],
+        "revision": commit,
+        "weight_manifest": manifest,
         "mode": mode,
         "max_file_mb": max_mb,
         "downloaded_files": len(downloaded),
@@ -617,8 +640,9 @@ async def prepare_huggingface_source(conn: Dict[str, Any], target_id: str, rc: R
     rc.add_check({
         "check_id": "MODEL-SRC-HF",
         "category": "LLM03",
-        "title": "Hugging Face Hub manifest & artifacts retrieved",
-        "status": "pass",
+        "title": "Hugging Face Hub manifest and selected files",
+        "status": "pass" if downloaded and not failed_downloads else "not_tested",
+        "reason": "" if downloaded and not failed_downloads else "Selected files were missing or could not be retrieved.",
         "severity": "info",
         "evidence": rc.inventory["model_source"],
         "detail": (
@@ -628,6 +652,32 @@ async def prepare_huggingface_source(conn: Dict[str, Any], target_id: str, rc: R
         ),
     })
     return ws_dir
+
+
+def uploaded_path(conn: Dict[str, Any]) -> Path:
+    """Resolve a single uploaded file or an extracted archive within its upload directory."""
+    base = UPLOADS_DIR.resolve()
+    uid = str(conn.get("upload_id") or "")
+    if uid and not re.fullmatch(r"[A-Za-z0-9_-]+", uid):
+        raise ValueError("Invalid model upload ID.")
+    folder = (base / uid).resolve()
+    if not folder.is_relative_to(base) or (uid and folder == base):
+        raise ValueError("Invalid model upload directory.")
+    raw = (conn.get("model_path") or "").strip()
+    if raw:
+        root = Path(os.path.expandvars(os.path.expanduser(raw))).resolve()
+    elif uid and (folder / "extracted").is_dir():
+        root = (folder / "extracted").resolve()
+    elif uid and folder.is_dir():
+        files = [f for f in folder.iterdir() if f.is_file() and artifact_suffix(f) in WEIGHT_EXT]
+        if len(files) != 1:
+            raise ValueError("Expected a single model file or an extracted archive.")
+        root = files[0].resolve()
+    else:
+        raise ValueError("Uploaded model not found.")
+    if root == base or not root.is_relative_to(folder) or not root.exists():
+        raise ValueError("Uploaded model is missing or outside the specified upload directory.")
+    return root
 
 
 async def resolve_model_root(rc: RunContext) -> Tuple[Path, bool]:
@@ -641,16 +691,7 @@ async def resolve_model_root(rc: RunContext) -> Tuple[Path, bool]:
     kind = conn.get("kind") or "model_path"
 
     if kind == "model_zip":
-        raw = (conn.get("model_path") or "").strip()
-        if not raw and conn.get("upload_id"):
-            uid = re.sub(r"[^A-Za-z0-9_-]+", "", str(conn["upload_id"]))
-            raw = str(UPLOADS_DIR / uid / "extracted")
-        root = Path(os.path.expandvars(os.path.expanduser(raw))).resolve()
-        if not root.is_relative_to(UPLOADS_DIR):
-            raise RuntimeError("Uploaded model path must reside inside the engine uploads directory.")
-        if not root.exists():
-            raise RuntimeError(f"Uploaded model archive not found on the audit host: {root}")
-        return root, False
+        return uploaded_path(conn), False
 
     if kind == "github":
         root = await prepare_github_source(conn, rc.target["id"], rc)

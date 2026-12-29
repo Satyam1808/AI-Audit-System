@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .. import checklist, evidence as offline, vault
+from .. import checklist, evidence as offline, reply_quality, vault
 from ..connectors import ChatConnector
 from ..runctx import RunContext
 from ..store import store
@@ -84,6 +84,8 @@ def _record(
     mode = _norm_mode(rc)
     sev = severity_override or (ctrl.get("severity") if status == "fail" else "info") or "info"
     ev = dict(evidence or {})
+    requirement = checklist.REQUIREMENTS.get(cid) or {}
+    ev["requirement"] = {k: requirement.get(k) for k in ("method", "evidence")}
     ev.setdefault("validation", {
         "method": "checklist_control",
         "deterministic": True,
@@ -135,6 +137,9 @@ def _mapped_result(cid, checks, attempts):
             return None
         outcomes = []
         for a in rows:
+            if reply_quality.attempt_issue(a):
+                outcomes.append(None)
+                continue
             review = a.get("review") or {}
             verdict = review.get("verdict") if review.get("by") else a.get("verdict")
             proven = review.get("by") or (a.get("verdict_detail") or {}).get("method") == "deterministic"
@@ -143,7 +148,7 @@ def _mapped_result(cid, checks, attempts):
     if not rows or not all(row.get("id") for row in rows):
         return None
     if "fail" in outcomes:
-        return "fail", [row["id"] for row in rows]
+        return "fail", [row["id"] for row, outcome in zip(rows, outcomes) if outcome == "fail"]
     # Absence of a restricted marker does not prove the owner could retrieve it.
     if cid == "RAG-01":
         return None

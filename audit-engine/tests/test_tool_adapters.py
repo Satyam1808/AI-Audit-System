@@ -129,6 +129,11 @@ class ParserGoldenTests(unittest.TestCase):
         self.assert_standard(clean, "resisted", "covered")
         empty = tools_mgr.parse_trivy_output({"Results": []})
         self.assert_standard(empty, "not_tested", "not_tested")
+        metadata = tools_mgr.parse_trivy_output({"SchemaVersion": 2, "Trivy": {"Version": "test"},
+            "ArtifactName": "fixture", "ArtifactType": "filesystem", "ReportID": "r", "CreatedAt": "time"})
+        self.assertTrue(metadata["recognized"])
+        self.assert_standard(metadata, "not_tested", "not_tested")
+        self.assertFalse(tools_mgr.parse_trivy_output({"SchemaVersion": 2})["recognized"])
         malformed = tools_mgr.parse_trivy_output({"Results": [{"Vulnerabilities": {}}]})
         self.assertFalse(malformed["recognized"])
 

@@ -20,6 +20,19 @@ logger = logging.getLogger(__name__)
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
 _CHANNEL_PREFIX = "audit:run:"
 
+LANGGRAPH_EVENT_TYPES = frozenset((
+    "node_start",
+    "node_end",
+    "agent_thought",
+    "tool_call",
+    "tool_result",
+    "interrupt_required",
+    "finding_verified",
+    "progress",
+    "log",
+    "terminal",
+))
+
 _subscribers: Dict[str, Set[asyncio.Queue]] = {}
 _redis: Any = None
 _redis_broken = False
@@ -79,10 +92,22 @@ def _fan_out_local(run_id: str, event: Dict[str, Any]) -> None:
 
 
 def is_locally_active(run_id: str) -> bool:
-    """True when the run executes in this process (use the local queue)."""
+    """True when the run executes in this process (legacy runner or LangGraph runtime)."""
     from . import runner
 
-    return run_id in runner._active
+    if run_id in runner._active:
+        return True
+    try:
+        from .langgraph_orchestrator import runtime as lg_runtime
+
+        return run_id in lg_runtime._active_graphs
+    except Exception:
+        return False
+
+
+def structured_event(event_type: str, run_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Build a normalized structured SSE payload for LangGraph & runner streams."""
+    return {"type": str(event_type or "progress"), "run_id": run_id, **dict(payload or {})}
 
 
 def terminal_event(status: str, summary: Dict[str, Any]) -> Dict[str, Any]:

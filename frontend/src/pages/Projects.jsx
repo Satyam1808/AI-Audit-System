@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FiBriefcase, FiPlus, FiEdit2, FiTrash2, FiRefreshCw, FiUpload, FiDownload } from 'react-icons/fi';
+import { FiBriefcase, FiPlus, FiEdit2, FiTrash2, FiRefreshCw, FiUpload, FiDownload, FiUploadCloud } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import { getProjects, createProject, updateProject, deleteProject, exportProjectProfile, importProjectProfile } from '../services/api';
 import { Modal, ConfirmDialog, SevBar, useProject, EngineOffline, fmtTime, downloadText } from '../components/audit/common';
+import BulkIntakeModal from './BulkIntakeModal';
 
 const EMPTY = {
   name: '',
@@ -191,6 +192,7 @@ export default function Projects() {
   const [editing, setEditing] = useState(null);
   const [confirmDel, setConfirmDel] = useState(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [bulkProject, setBulkProject] = useState(null);
   const [profileText, setProfileText] = useState('');
   const [projectId, setProjectId] = useProject();
   const navigate = useNavigate();
@@ -231,6 +233,17 @@ export default function Projects() {
         <div className="row">
           <button className="btn btn-ghost" onClick={load}><FiRefreshCw /> Refresh</button>
           <button className="btn btn-ghost" onClick={() => setImportOpen(true)}><FiUpload /> Import Profile (YAML/JSON)</button>
+          {projects.length > 0 && (
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                const chosen = projects.find((p) => p.id === projectId) || projects[0];
+                if (chosen) setBulkProject(chosen);
+              }}
+            >
+              <FiUploadCloud /> Bulk Intake (Excel/YAML)
+            </button>
+          )}
           <button className="btn btn-primary" onClick={() => setEditing({})}><FiPlus /> New project</button>
         </div>
       </div>
@@ -284,6 +297,9 @@ export default function Projects() {
                   </td>
                   <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
                     <div className="row" style={{ justifyContent: 'flex-end', gap: 6, flexWrap: 'nowrap' }}>
+                      <button className="btn btn-ghost btn-xs" title="Bulk Intake (Excel/YAML)" aria-label="Bulk Intake" onClick={() => setBulkProject(p)}>
+                        <FiUploadCloud />
+                      </button>
                       <button className="btn btn-ghost btn-xs" title="Export YAML Profile" aria-label="Export YAML Profile" onClick={async () => {
                         try { const r = await exportProjectProfile(p.id, 'yaml'); downloadText(r.filename, r.content, r.mime); }
                         catch (e) { toast.error(e.message); }
@@ -327,6 +343,14 @@ export default function Projects() {
             }}>Import Profile</button>
           </div>
         </Modal>
+      )}
+      {bulkProject && (
+        <BulkIntakeModal
+          projectId={bulkProject.id}
+          projectName={bulkProject.name}
+          onClose={() => setBulkProject(null)}
+          onImported={() => load()}
+        />
       )}
       <ConfirmDialog
         open={Boolean(confirmDel)}

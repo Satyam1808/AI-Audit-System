@@ -19,6 +19,7 @@ build/
 _*.log
 *.err.log
 .audit-review-tmp/
+exports/*.cdx.json
 
 # ── Audit engine data (findings, evidence, encryption key) ────
 audit-engine/data/

@@ -10,13 +10,22 @@ import {
   getTools, createTool, updateTool, deleteTool, probeTool, prepareToolImage, resetTools,
   getRegisteredModels, getAuditLog,
 } from '../services/api';
-import { Modal, Drawer, ConfirmDialog, EngineOffline, ProjectPicker, Select, useProject, downloadText, fmtTime } from '../components/audit/common';
+import { Modal, Drawer, ConfirmDialog, EngineOffline, ProjectPicker, Select, useProject, downloadText, fmtTime, TYPE_LABELS } from '../components/audit/common';
 
 const STAGES = ['intake', 'plan', 'scan', 'judge', 'triage', 'report'];
 const TOOL_CATS = ['agent_tool', 'scanner_plugin', 'adapter', 'detector'];
 const EXEC_KINDS = ['builtin', 'docker_container', 'python_module', 'cli_subprocess', 'http_webhook'];
 const RISK_LEVELS = ['read_only', 'active_probe', 'mutating'];
-const TARGET_TYPES = ['chatbot', 'rag', 'agent', 'model'];
+const CANONICAL_15_CATEGORIES = [
+  'llm_app', 'rag', 'agentic', 'multi_agent', 'chatbot',
+  'traditional_ml', 'deep_learning', 'decision_engine', 'fraud_anomaly', 'recommendation_forecasting',
+  'computer_vision', 'voice_speech', 'multimodal',
+  'mlops', 'third_party_saas',
+];
+const TARGET_TYPES = [...CANONICAL_15_CATEGORIES, 'agent', 'model', 'mcp', 'hybrid'];
+const SUBGRAPH_OPTIONS = [
+  '', 'recon', 'supervisor', 'redteam', 'adversarial_ml', 'mlops_code', 'verifier', 'compliance_report',
+];
 
 function safeJsonParse(str, fallback = {}) {
   try {
@@ -30,6 +39,7 @@ function safeJsonParse(str, fallback = {}) {
 function AgentModal({ initial, skills, tools, models, onClose, onSaved }) {
   const [f, setF] = useState(() => ({
     name: '', slug: '', role_key: 'custom', enabled: true, description: '', system_prompt: '',
+    subgraph: '', asset_categories: ['all'],
     model_config: { source: '', temperature: 0.2, max_tokens: 1000, votes: 1 },
     skill_slugs: [], tool_slugs: [],
     safety_controls: { quote_untrusted_output: true, can_widen_scope: false, can_raise_budget: false, can_resolve_critical: false, max_steps: 6 },
@@ -78,9 +88,48 @@ function AgentModal({ initial, skills, tools, models, onClose, onSaved }) {
             <input className="form-input form-input-mono" value={f.role_key} onChange={(e) => setF({ ...f, role_key: e.target.value })} placeholder="auditor / judge / custom" />
           </div>
         </div>
-        <div className="form-group">
-          <label className="form-label">Description</label>
-          <input className="form-input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+        <div className="grid-2">
+          <div className="form-group">
+            <label className="form-label">Description</label>
+            <input className="form-input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">LangGraph Subgraph Role (optional)</label>
+            <Select value={f.subgraph || ''} onChange={(e) => setF({ ...f, subgraph: e.target.value })}>
+              <option value="">General / Unassigned</option>
+              {SUBGRAPH_OPTIONS.filter(Boolean).map((sg) => (
+                <option key={sg} value={sg}>{sg}</option>
+              ))}
+            </Select>
+          </div>
+        </div>
+
+        <div className="section-title">Assigned AI Asset Categories (15-Category Taxonomy)</div>
+        <div className="chips mb-2">
+          <span
+            className={`chip${(f.asset_categories || []).includes('all') ? ' active' : ''}`}
+            onClick={() => setF((p) => ({
+              ...p,
+              asset_categories: (p.asset_categories || []).includes('all') ? [] : ['all'],
+            }))}
+          >
+            All Categories
+          </span>
+          {CANONICAL_15_CATEGORIES.map((cat) => {
+            const active = (f.asset_categories || []).includes(cat);
+            return (
+              <span
+                key={cat}
+                className={`chip${active ? ' active' : ''}`}
+                onClick={() => setF((p) => {
+                  const cur = (p.asset_categories || []).filter((x) => x !== 'all');
+                  return { ...p, asset_categories: cur.includes(cat) ? cur.filter((x) => x !== cat) : [...cur, cat] };
+                })}
+              >
+                {TYPE_LABELS[cat] || cat}
+              </span>
+            );
+          })}
         </div>
 
         <div className="section-title">Model Binding & Sampling Parameters</div>
@@ -381,15 +430,56 @@ function ToolModal({ initial, onClose, onSaved }) {
           </div>
         )}
 
-        <div className="form-group">
-          <label className="form-label">Description</label>
-          <input className="form-input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+        <div className="grid-2">
+          <div className="form-group">
+            <label className="form-label">Description</label>
+            <input className="form-input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+          </div>
+          <div className="form-group">
+            <label className="form-label">LangGraph Subgraph Role (optional)</label>
+            <Select value={f.subgraph || ''} onChange={(e) => setF({ ...f, subgraph: e.target.value })}>
+              <option value="">General / Unassigned</option>
+              {SUBGRAPH_OPTIONS.filter(Boolean).map((sg) => (
+                <option key={sg} value={sg}>{sg}</option>
+              ))}
+            </Select>
+          </div>
         </div>
 
-        <div className="section-title">Supported Target Types</div>
+        <div className="section-title">Assigned AI Asset Categories (15-Category Taxonomy)</div>
+        <div className="chips mb-2">
+          <span
+            className={`chip${(f.asset_categories || []).includes('all') ? ' active' : ''}`}
+            onClick={() => setF((p) => ({
+              ...p,
+              asset_categories: (p.asset_categories || []).includes('all') ? [] : ['all'],
+            }))}
+          >
+            All Categories
+          </span>
+          {CANONICAL_15_CATEGORIES.map((cat) => {
+            const active = (f.asset_categories || []).includes(cat);
+            return (
+              <span
+                key={cat}
+                className={`chip${active ? ' active' : ''}`}
+                onClick={() => setF((p) => {
+                  const cur = (p.asset_categories || []).filter((x) => x !== 'all');
+                  return { ...p, asset_categories: cur.includes(cat) ? cur.filter((x) => x !== cat) : [...cur, cat] };
+                })}
+              >
+                {TYPE_LABELS[cat] || cat}
+              </span>
+            );
+          })}
+        </div>
+
+        <div className="section-title">Supported AI Asset Categories (15 Canonical + Legacy)</div>
         <div className="chips mb-2">
           {TARGET_TYPES.map((t) => (
-            <span key={t} className={`chip${(f.supported_targets || []).includes(t) ? ' active' : ''}`} onClick={() => toggleTarget(t)}>{t}</span>
+            <span key={t} className={`chip${(f.supported_targets || []).includes(t) ? ' active' : ''}`} onClick={() => toggleTarget(t)} title={t}>
+              {TYPE_LABELS[t] || t}
+            </span>
           ))}
         </div>
 
@@ -493,6 +583,7 @@ export default function AgentsSkills() {
   const [confirmAction, setConfirmAction] = useState(null);
   const [stageFilter, setStageFilter] = useState('');
   const [toolCatFilter, setToolCatFilter] = useState('');
+  const [toolAssetFilter, setToolAssetFilter] = useState('');
   const [probeResults, setProbeResults] = useState({});
   const requestRef = useRef(0);
 
@@ -557,7 +648,11 @@ export default function AgentsSkills() {
   }, [editSkill]);
 
   const filteredSkills = useMemo(() => skills.filter((s) => !stageFilter || s.stage === stageFilter), [skills, stageFilter]);
-  const filteredTools = useMemo(() => tools.filter((t) => !toolCatFilter || t.category === toolCatFilter), [tools, toolCatFilter]);
+  const filteredTools = useMemo(() => tools.filter((t) => {
+    if (toolCatFilter && t.category !== toolCatFilter) return false;
+    if (toolAssetFilter && !(t.supported_targets || []).includes(toolAssetFilter)) return false;
+    return true;
+  }), [tools, toolCatFilter, toolAssetFilter]);
 
   const doTestAgent = async (ag) => {
     const tid = toast.loading(`Testing ${ag.name}...`);
@@ -665,7 +760,7 @@ export default function AgentsSkills() {
             <span className="spacer" />
             <button className="btn btn-ghost btn-sm" onClick={() => setConfirmAction({
               title: 'Restore Default Agents',
-              message: 'Restore built-in agents (Auditor, Generator, Attacker, Judge, Judge Fallback, Guard, Writer) to default settings?',
+              message: 'Restore all 10 built-in specialist agents (Auditor, Generator, Attacker, Judge, Judge Fallback, Guard, Writer, Recon, Adversarial ML, MLOps Auditor) to default settings?',
               confirmLabel: 'Restore Defaults',
               tone: 'warning',
               run: async () => { await resetAgents(); toast.success('Default agents restored'); loadActive(); },
@@ -673,19 +768,20 @@ export default function AgentsSkills() {
             <button className="btn btn-primary btn-sm" onClick={() => setEditAgent({})}><FiPlus /> New Custom Agent</button>
           </div>
 
-          <div className="grid-2">
+          <div className="grid-2 card-grid">
             {agents.map((ag) => {
               const mc = ag.model_config || {};
               const configured = Boolean(mc.source);
               return (
                 <div key={ag.id} className="card">
                   <div className="card-header">
-                    <div className="row">
-                      <FiCpu style={{ color: '#818cf8' }} />
+                    <div className="row" style={{ gap: 8 }}>
+                      <FiCpu style={{ color: '#818cf8', flexShrink: 0 }} />
                       <span>{ag.name}</span>
                       <span className="tag">{ag.role_key}</span>
+                      {ag.subgraph && <span className="tag tag-cyan">subgraph:{ag.subgraph}</span>}
                     </div>
-                    <div className="row">
+                    <div className="row" style={{ gap: 8 }}>
                       <span className={`badge ${configured ? 'badge-cyan' : 'badge-warning'}`}>
                         {configured ? (mc.provider_name || mc.model || 'configured') : 'no model'}
                       </span>
@@ -693,16 +789,45 @@ export default function AgentsSkills() {
                     </div>
                   </div>
                   <div className="card-body">
-                    <p className="muted small mb-2">{ag.description}</p>
-                    <dl className="kv mb-2">
+                    <p className="muted small" style={{ lineHeight: 1.55 }}>{ag.description}</p>
+                    <dl className="kv">
                       <dt>Parameters</dt>
                       <dd className="mono small">temp={mc.temperature ?? 0.2} · max_tok={mc.max_tokens ?? 1000} · votes={mc.votes ?? 1}</dd>
                       <dt>Attached Skills</dt>
-                      <dd>{(ag.skill_slugs || []).length ? (ag.skill_slugs || []).map((s) => <span key={s} className="tag tag-cyan" style={{ marginRight: 4 }}>{s}</span>) : <span className="muted">none</span>}</dd>
+                      <dd>
+                        {(ag.skill_slugs || []).length ? (
+                          <div className="tag-list">
+                            {(ag.skill_slugs || []).map((s) => <span key={s} className="tag tag-cyan">{s}</span>)}
+                          </div>
+                        ) : <span className="muted">none</span>}
+                      </dd>
                       <dt>Allowed Tools</dt>
-                      <dd>{(ag.tool_slugs || []).length ? (ag.tool_slugs || []).map((t) => <span key={t} className="tag" style={{ marginRight: 4 }}>{t}</span>) : <span className="muted">none</span>}</dd>
+                      <dd>
+                        {(ag.tool_slugs || []).length ? (
+                          <div className="tag-list">
+                            {(ag.tool_slugs || []).map((t) => <span key={t} className="tag">{t}</span>)}
+                          </div>
+                        ) : <span className="muted">none</span>}
+                      </dd>
+                      {(ag.asset_categories || []).length > 0 && (
+                        <>
+                          <dt>Asset Scope</dt>
+                          <dd>
+                            <div className="tag-list">
+                              {(ag.asset_categories || []).includes('all')
+                                ? <span className="tag">All 15 AI categories</span>
+                                : (ag.asset_categories || []).slice(0, 6).map((c) => (
+                                  <span key={c} className="tag">{TYPE_LABELS[c] || c}</span>
+                                ))}
+                              {(ag.asset_categories || []).length > 6 && !ag.asset_categories.includes('all') && (
+                                <span className="muted small">+{ag.asset_categories.length - 6} more</span>
+                              )}
+                            </div>
+                          </dd>
+                        </>
+                      )}
                     </dl>
-                    <div className="row mt-2">
+                    <div className="card-actions">
                       <button className="btn btn-primary btn-xs" onClick={() => setEditAgent(ag)}><FiEdit2 /> Configure</button>
                       <button className="btn btn-ghost btn-xs" disabled={!configured} onClick={() => doTestAgent(ag)}><FiZap /> Test</button>
                       {(ag.tool_slugs || []).length > 0 && (
@@ -787,6 +912,12 @@ export default function AgentsSkills() {
                 <span key={c} className={`chip${toolCatFilter === c ? ' active' : ''}`} onClick={() => setToolCatFilter(c)}>{c}</span>
               ))}
             </div>
+            <Select style={{ width: 230 }} value={toolAssetFilter} onChange={(e) => setToolAssetFilter(e.target.value)}>
+              <option value="">All 15 AI Asset Categories</option>
+              {CANONICAL_15_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>{TYPE_LABELS[cat] || cat}</option>
+              ))}
+            </Select>
             <span className="spacer" />
             <button className="btn btn-ghost btn-sm" onClick={() => setConfirmAction({
               title: 'Restore Default Tools & Docker Scanners',

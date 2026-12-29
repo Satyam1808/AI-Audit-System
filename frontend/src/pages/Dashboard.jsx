@@ -167,12 +167,20 @@ function KpiSparkVisual({ variant }) {
   );
 }
 
-function Stat({ icon, label, value, sub, onClick, variant }) {
+function Stat({ icon, label, value, sub, onClick, variant, live }) {
   return (
-    <div className={`stats-card dash-kpi-card${onClick ? ' clickable' : ''}`} onClick={onClick}>
+    <div className={`stats-card dash-kpi-card${onClick ? ' clickable' : ''}${live ? ' is-live' : ''}`} onClick={onClick}>
       <div className="dash-kpi-top">
         <div className="dash-kpi-meta">
-          <div className="stats-label">{label}</div>
+          <div className="stats-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <span>{label}</span>
+            {live && (
+              <span className="dash-live-pill">
+                <span className="dash-live-dot" aria-hidden="true" />
+                Live
+              </span>
+            )}
+          </div>
           <div className="stats-value">{value ?? '—'}</div>
           {sub && <div className="stats-subtitle">{sub}</div>}
         </div>
@@ -528,6 +536,9 @@ export default function Dashboard() {
               <div className="audit-kicker">Latest run per target</div>
               <h3>{d.targets ? (d.assessed_targets ?? 0) + ' of ' + d.targets + ' targets have assessed results' : 'No audit targets yet'}</h3>
               <p>{d.targets_with_gaps ?? 0} with incomplete coverage · {d.unconfirmed_findings || 0} provisional {d.unconfirmed_findings === 1 ? 'finding' : 'findings'} · {d.unscanned_targets ?? 0} never scanned</p>
+              {d.latest_conversations?.attempts > 0 && <p>
+                {d.latest_conversations.decisive} of {d.latest_conversations.attempts} conversation attempts scored · {d.latest_conversations.replays} replays · {d.latest_conversations.missing} tests without attempts
+              </p>}
             </div>
             <div className="row">
               <button type="button" className="btn btn-secondary" onClick={() => navigate('/targets/new')}><FiPlus /> Add target</button>
@@ -539,7 +550,7 @@ export default function Dashboard() {
             <Stat icon={<FiTarget />} label="Targets" value={d.targets} variant="wave-dots"
               sub={Object.entries(d.targets_by_type || {}).map(([k, v]) => `${v} ${TYPE_LABELS[k] || k}`).join(' · ') || 'none yet'}
               onClick={() => navigate('/targets')} />
-            <Stat icon={<FiActivity />} label="Scans" value={d.runs_total} variant="dot-matrix"
+            <Stat icon={<FiActivity />} label="Scans" value={d.runs_total} variant="dot-matrix" live={Boolean(d.runs_active)}
               sub={d.runs_active ? `${d.runs_active} running now` : 'none running'}
               onClick={() => navigate('/scans')} />
             <Stat icon={<FiAlertTriangle />} label="Open findings" value={d.open_findings} variant="area-mint"

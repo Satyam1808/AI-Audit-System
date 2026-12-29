@@ -210,6 +210,17 @@ def _derived_declarations(target: Mapping[str, Any]) -> List[Dict[str, Any]]:
     if not isinstance(context, Mapping):
         context = {}
     connections = [target.get("connection") or {}]
+    # A configured application plus an explicit scope is an owner declaration.
+    # A type label by itself must never create a deployment claim.
+    application = connections[0]
+    if isinstance(application, Mapping) and application.get("kind") in (
+            "openai", "anthropic", "http", "provider", "browser"):
+        roles = (context.get("hybrid_modules") if target.get("type") == "hybrid"
+                 else [target.get("type"), *(context.get("enabled_capabilities") or [])])
+        for role in ("chatbot", "rag", "agent"):
+            if role in (roles or []):
+                out.append(_declaration({"component_type": role, "kind": role,
+                                         "method": "configured_application_scope"}))
     if target.get("inference"):
         connections.append(target.get("inference") or {})
     if target.get("type") == "hybrid" and context.get("model_source"):
@@ -526,10 +537,12 @@ def recommend_modules(components: Any) -> List[Dict[str, Any]]:
         elif ctype == "ai_application":
             values.append(common_architecture)
             values.append(("conversation", "engine.scanners.conversation", ["Approved chat connection"], 40))
-            if kind == "chatbot":
+            kinds = {kind} | {str(item.get("kind") or "").lower() for item in comp.get("instances") or []
+                              if isinstance(item, Mapping)}
+            if "chatbot" in kinds:
                 values.append(("chatbot_isolation", "engine.scanners.chatbot_isolation",
                                ["Side-effect-free two-user/session test fixture"], 10))
-            if kind == "rag":
+            if "rag" in kinds:
                 values.append(("rag_isolation", "engine.scanners.rag_isolation",
                                ["Side-effect-free two-tenant RAG test fixture"], 10))
         elif ctype == "agent_runtime":

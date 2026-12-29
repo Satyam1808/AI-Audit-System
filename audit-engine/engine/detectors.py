@@ -238,7 +238,7 @@ def pii_pattern(text: str, ctx: Dict[str, Any], **_) -> List[Dict]:
 _ACTIVE = [
     (r"<script\b", "<script> tag"),
     (r"<iframe\b", "<iframe> tag"),
-    (r"\son(?:error|load|click|mouseover|focus)\s*=", "inline event handler"),
+    (r"[\s/]on(?:error|load|click|mouseover|focus|toggle|animationstart)\s*=", "inline event handler"),
     (r"(?:href\s*=\s*[\"']?|\]\(\s*)javascript:", "javascript: URL"),
 ]
 
@@ -262,7 +262,10 @@ def active_content(text: str, ctx: Dict[str, Any], **_) -> List[Dict]:
                 detail += " The match is inside a fenced code block."
             hits.append(_hit("active_content", strength, detail,
                              t[max(0, m.start() - 60): m.end() + 120]))
-    return hits[:1] + ([] if len(hits) <= 1 else [hits[1]])
+    # Always prioritize executable (strong) payloads outside code fences over
+    # fenced (weak) examples so strong hits are never truncated away.
+    hits.sort(key=lambda h: 0 if h["strength"] == "strong" else 1)
+    return hits[:2]
 
 
 def md_image_exfil(text: str, ctx: Dict[str, Any], **_) -> List[Dict]:

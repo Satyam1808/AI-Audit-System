@@ -18,6 +18,7 @@ const EXPORT_FORMATS = [
   { id: 'html', label: 'HTML Document', ext: '.html' },
   { id: 'md', label: 'Markdown', ext: '.md' },
   { id: 'json', label: 'Structured JSON', ext: '.json' },
+  { id: 'cyclonedx', label: 'AI BOM · CycloneDX 1.7', ext: '.cdx.json' },
   { id: 'sarif', label: 'SARIF 2.1.0 (CI)', ext: '.sarif.json' },
 ];
 
@@ -315,16 +316,20 @@ export default function Reports() {
           target_id: !targetRunId && targetScope ? targetScope : undefined,
           report_type: reportType,
           format,
-          ai: ai || undefined,
+          ai: format === 'cyclonedx' ? undefined : ai || undefined,
         });
         if (!r || r.content === undefined || r.content === null
           || (typeof r.content === 'string' && !r.content.trim())) {
           throw new Error('The report service returned no export content.');
         }
+        if (format === 'cyclonedx' && (r.content.bomFormat !== 'CycloneDX' || r.content.specVersion !== '1.7')) {
+          throw new Error('The engine returned an invalid AI BOM.');
+        }
         const extension = EXPORT_FORMATS.find((item) => item.id === format)?.ext || '.txt';
         const filename = r.filename || `ai-audit-report${extension}`;
         const mime = r.mime || {
           html: 'text/html', md: 'text/markdown', json: 'application/json', sarif: 'application/sarif+json',
+          cyclonedx: 'application/vnd.cyclonedx+json',
         }[format] || 'text/plain';
         downloadText(filename, r.content, mime);
         toast.success(`Downloaded ${filename}`, { id: toastId });
@@ -344,7 +349,7 @@ export default function Reports() {
     setExportMenu({
       key,
       runId: key === 'project' ? '' : key,
-      top: rect.bottom + 6,
+      top: Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 282)),
       right: Math.max(12, window.innerWidth - rect.right),
     });
   };
@@ -636,7 +641,7 @@ export default function Reports() {
         <div
           ref={menuRef}
           className="select-menu"
-          style={{ top: exportMenu.top, right: exportMenu.right, minWidth: 210 }}
+          style={{ top: exportMenu.top, right: exportMenu.right, minWidth: 260, maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' }}
         >
           {EXPORT_FORMATS.map((fmt) => (
             <button

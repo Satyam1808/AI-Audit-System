@@ -545,6 +545,17 @@ class MainAccessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(empty_key.exception.status_code, 400)
         self.assertEqual(agent_run.await_count, 1)
 
+    async def test_cyclonedx_report_retains_project_authorization_and_skips_writer(self):
+        with patch.object(main.report, "ai_summary", side_effect=AssertionError("no writer")):
+            response = await main.get_report("p-a", gateway_request(role="viewer"), run_id="r-a",
+                                             format="cyclonedx", ai=True)
+        self.assertEqual(response["content"]["bomFormat"], "CycloneDX")
+        self.assertEqual(response["content"]["specVersion"], "1.7")
+        self.assertTrue(response["filename"].endswith(".cdx.json"))
+        self.assertFalse(response["ai_summary_used"])
+        with self.assertRaises(main.HTTPException):
+            await main.get_report("p-b", gateway_request(role="viewer"), run_id="r-a", format="cyclonedx")
+
     async def test_report_forwards_template_and_rejects_unknown_template(self):
         collected = {"runs": [{"id": "r-a"}], "project": {"name": "Alpha"}}
         with patch.object(main.report, "collect", return_value=collected) as collect, \

@@ -3,8 +3,14 @@
 Create targets for chatbots, RAG applications, agents, models, hosted MCP servers and hybrid applications.
 API and vector store checks use component information and fixtures. Runs with missing evidence finish as **Incomplete**.
 
+Download an [AI BOM in CycloneDX 1.7 JSON](docs/AI-BOM.md) from a scan or the Reports export menu.
+The export uses recorded inventory, including partial evidence from incomplete assessments.
+
 See the [3.2 automated assessment guide](docs/AUTOMATED-ASSESSMENT.md) for evidence inputs, framework selection,
 runtime diagnostics and report caching. Create new plans after upgrading.
+
+The [asset coverage inventory](docs/ASSET-COVERAGE.md) lists all 223 controls, the access modes in which
+they apply, candidate evidence sources and the additional inputs needed for each asset type.
 
 See the [workflow review and input guide](docs/AUDIT-WORKFLOW-REVIEW.md) for the architecture, examples,
 evidence rules, known limitations and upgrade steps. Review saved targets and generate fresh plans after upgrading.

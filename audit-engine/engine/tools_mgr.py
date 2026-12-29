@@ -30,12 +30,19 @@ import yaml
 from .store import new_id, now_iso, store
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-TOOLBOX_IMAGE = os.getenv("AUDIT_TOOLBOX_IMAGE", "ai-audit-toolbox:latest")
-TOOLBOX_CONTEXT = str(REPO_ROOT / "deploy" / "toolbox")
+TOOLBOX_IMAGE = os.getenv("AUDIT_TOOLBOX_IMAGE", "ai-audit-llm-redteam:3.2")
+TOOLBOX_CONTEXT = str(REPO_ROOT / "deploy" / "scanners" / "llm-redteam")
+SCANNERS_DIR = REPO_ROOT / "deploy" / "scanners"
+ALL_15_CATEGORIES = [
+    "llm_app", "rag", "agentic", "multi_agent", "chatbot",
+    "traditional_ml", "deep_learning", "decision_engine", "fraud_anomaly",
+    "computer_vision", "voice_speech", "multimodal",
+    "mlops", "third_party_saas", "recommendation_forecasting",
+]
 TOOL_CATEGORIES = ("agent_tool", "scanner_plugin", "detector", "adapter")
 EXEC_KINDS = ("builtin", "docker_container", "python_module", "cli_subprocess", "http_webhook")
 RISK_LEVELS = ("read_only", "active_probe", "mutating")
-ADAPTER_CONTRACT_VERSION = "1.0.0"
+ADAPTER_CONTRACT_VERSION = "1.1.0"
 ADMIN_GATE_ENV = "AUDIT_EXTERNAL_TOOLS_ADMIN_GATE"
 ADMIN_GATE_VALUE = "hardened"
 CLI_ALLOWLIST_ENV = "AUDIT_HOST_CLI_ALLOWLIST"
@@ -44,6 +51,14 @@ MCP_SCANNER_SLUGS = frozenset(("native-mcp", "mcp-scan"))
 DISABLED_SCANNER_SLUGS = frozenset(MCP_SCANNER_SLUGS)
 READINESS_ONLY_SLUGS = frozenset(("playwright", "modelscan", "modelscan-docker"))
 NATIVE_SCANNER_SLUGS = frozenset(("native-conversation", "native-rag", "native-model-files", "static-code-sast"))
+
+
+def _airgap_mode() -> bool:
+    return os.getenv("AUDIT_AIRGAP_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _gpu_enabled() -> bool:
+    return os.getenv("AUDIT_GPU_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _agent(slug: str, name: str, description: str, *, risk: str = "read_only",
@@ -92,30 +107,77 @@ DEFAULT_TOOLS: List[Dict[str, Any]] = [
     _native("native-model-files", "Native Model Artifact Inspector", ["model"], "Native static model artifact inspection."),
     _native("static-code-sast", "White-Box Source, Secrets & Supply-Chain SAST", ["chatbot", "rag", "agent", "mcp", "model"],
             "Native static source inspection.", 120, version="1.0.0"),
-    {**_docker("garak", "NVIDIA garak Multi-Probe Engine (Docker Sandbox)", TOOLBOX_IMAGE, ["chatbot", "rag", "agent", "model", "hybrid"],
+    {**_docker("garak", "NVIDIA garak Multi-Probe Engine (Docker Sandbox)", TOOLBOX_IMAGE,
+             ["llm_app", "chatbot", "rag", "agentic", "multimodal", "third_party_saas", "agent", "model", "hybrid"],
              "garak --config /input/garak.yaml --target_type openai.OpenAICompatible --target_name <approved-model> --probes <dynamic>",
              network="bridge", active=True, context=TOOLBOX_CONTEXT, timeout=480),
      "requires_approval": False},
-    {**_docker("pyrit", "Microsoft PyRIT Multi-Turn & Converter Engine (Docker Sandbox)", TOOLBOX_IMAGE, ["chatbot", "rag", "agent", "model", "hybrid"],
+    {**_docker("pyrit", "Microsoft PyRIT Multi-Turn & Multimodal Engine (Docker Sandbox)", TOOLBOX_IMAGE,
+               ["llm_app", "chatbot", "rag", "agentic", "multi_agent", "voice_speech", "multimodal", "third_party_saas", "agent", "model", "hybrid"],
                "python /input/run_pyrit.py --plan /input/pyrit_plan.json --output /output/pyrit.results.json",
                network="bridge", active=True, context=TOOLBOX_CONTEXT, enabled=True, timeout=480),
      "requires_approval": False},
-    {**_docker("promptfoo", "Promptfoo Red-Team & Regression Suite (Docker Sandbox)", TOOLBOX_IMAGE, ["chatbot", "rag", "agent", "model", "hybrid"],
+    {**_docker("promptfoo", "Promptfoo Red-Team & Regression Suite (Docker Sandbox)", TOOLBOX_IMAGE,
+               ["llm_app", "chatbot", "rag", "agentic", "multi_agent", "multimodal", "third_party_saas", "agent", "model", "hybrid"],
                "promptfoo eval --config /input/promptfoo.config.json --output /output/results.json --no-cache",
                network="bridge", active=True, context=TOOLBOX_CONTEXT, timeout=480),
      "requires_approval": False},
-    _docker("mcp-scan", "Invariant Labs mcp-scan (Docker Sandbox)", TOOLBOX_IMAGE, ["mcp"], "disabled-no-mcp-adapter",
+    _docker("mcp-scan", "Invariant Labs mcp-scan (Legacy Disabled)", TOOLBOX_IMAGE, ["mcp"], "disabled-no-mcp-adapter",
             context=TOOLBOX_CONTEXT, enabled=False, timeout=120),
-    _docker("semgrep", "Semgrep Static SAST (Docker Sandbox)", "returntocorp/semgrep:latest", ["chatbot", "rag", "agent", "mcp"],
+    {**_docker("mcp-a2a-inspector", "Sandboxed MCP & A2A Protocol Security Inspector (Docker)", "ai-audit-mcp-a2a:3.2",
+               ["agentic", "multi_agent", "mlops", "agent"],
+               "python /app/run_mcp_a2a.py --plan /input/mcp_a2a_plan.json --output /output/mcp_a2a.json",
+               network="bridge", active=True, context=str(SCANNERS_DIR / "mcp-a2a"), timeout=180),
+     "requires_approval": False},
+    {**_docker("ml-art", "IBM ART / Foolbox / CleverHans Adversarial ML Suite (Docker)", "ai-audit-ml-adversarial:3.2",
+               ["traditional_ml", "deep_learning", "decision_engine", "fraud_anomaly", "computer_vision", "multimodal", "recommendation_forecasting", "model"],
+               "python /app/run_ml_audit.py --tool art --plan /input/ml_plan.json --output /output/art.json",
+               network="bridge", active=True, context=str(SCANNERS_DIR / "ml-adversarial"), timeout=600),
+     "requires_approval": False},
+    _docker("fairlearn", "Fairlearn Algorithmic Fairness & Disparate Impact Auditor (Docker)", "ai-audit-ml-adversarial:3.2",
+            ["traditional_ml", "decision_engine", "fraud_anomaly", "recommendation_forecasting", "model"],
+            "python /app/run_ml_audit.py --tool fairlearn --plan /input/fairlearn_plan.json --output /output/fairlearn.json",
+            network="none", active=False, context=str(SCANNERS_DIR / "ml-adversarial"), timeout=300),
+    _docker("evidently", "Evidently Data Drift & Temporal Leakage Analyzer (Docker)", "ai-audit-ml-adversarial:3.2",
+            ["traditional_ml", "decision_engine", "fraud_anomaly", "recommendation_forecasting", "model"],
+            "python /app/run_ml_audit.py --tool evidently --plan /input/evidently_plan.json --output /output/evidently.json",
+            network="none", active=False, context=str(SCANNERS_DIR / "ml-adversarial"), timeout=300),
+    _docker("modelscan-docker", "Protect AI ModelScan Static Forensics (Docker)", "ai-audit-model-forensics:3.2",
+            ["traditional_ml", "deep_learning", "decision_engine", "fraud_anomaly", "computer_vision", "voice_speech", "multimodal", "mlops", "recommendation_forecasting", "model"],
+            "python /app/run_forensics.py --tool modelscan --target /target --output /output/modelscan.json",
+            network="none", active=False, context=str(SCANNERS_DIR / "model-forensics"), timeout=300),
+    _docker("fickling", "Trail of Bits Fickling Pickle AST/CFG Analyzer (Docker)", "ai-audit-model-forensics:3.2",
+            ["traditional_ml", "deep_learning", "computer_vision", "voice_speech", "mlops", "recommendation_forecasting", "model"],
+            "python /app/run_forensics.py --tool fickling --target /target --output /output/fickling.json",
+            network="none", active=False, context=str(SCANNERS_DIR / "model-forensics"), timeout=240),
+    _docker("onnx-safetensors", "ONNX, Safetensors & GGUF Static Forensics Inspector (Docker)", "ai-audit-model-forensics:3.2",
+            ["llm_app", "deep_learning", "computer_vision", "voice_speech", "multimodal", "mlops", "model"],
+            "python /app/run_forensics.py --tool onnx-safetensors --target /target --output /output/onnx_safetensors.json",
+            network="none", active=False, context=str(SCANNERS_DIR / "model-forensics"), timeout=240),
+    {**_docker("voice-adversarial", "Voice & Speech Adversarial Audio Harness (Docker)", "ai-audit-voice-adversarial:3.2",
+               ["voice_speech", "multimodal"],
+               "python /app/run_voice_audit.py --plan /input/voice_plan.json --output /output/voice.json",
+               network="bridge", active=True, context=str(SCANNERS_DIR / "voice-adversarial"), timeout=480),
+     "requires_approval": False},
+    _docker("bandit", "Bandit Python AST Security Linter (Docker Sandbox)", "ai-audit-mlops-prober:3.2",
+            [*ALL_15_CATEGORIES, "agent", "model"],
+            "python /app/run_mlops_probe.py --mode bandit --target /target --output /output/bandit.json",
+            network="none", active=False, context=str(SCANNERS_DIR / "mlops-prober"), timeout=180),
+    {**_docker("mlops-prober", "Active MLOps, Vector DB & SaaS Posture Prober (Docker)", "ai-audit-mlops-prober:3.2",
+               ["rag", "agentic", "multi_agent", "fraud_anomaly", "mlops", "third_party_saas"],
+               "python /app/run_mlops_probe.py --mode probe --plan /input/mlops_plan.json --output /output/mlops.json",
+               network="bridge", active=True, context=str(SCANNERS_DIR / "mlops-prober"), timeout=180),
+     "requires_approval": False},
+    _docker("semgrep", "Semgrep Static SAST (Docker Sandbox)", "semgrep/semgrep:1.102.0", [*ALL_15_CATEGORIES, "agent", "model"],
             "semgrep --config auto --json --metrics=off /target", network="bridge"),
-    _docker("trivy", "Aqua Trivy Supply Chain (Docker Sandbox)", "aquasec/trivy:latest", ["chatbot", "rag", "agent", "mcp", "model"],
+    _docker("trivy", "Aqua Trivy Supply Chain (Docker Sandbox)", "aquasec/trivy:0.58.2", [*ALL_15_CATEGORIES, "agent", "model"],
             "fs --format json --cache-dir /cache /target"),
-    _docker("gitleaks", "Gitleaks Secret Scanner (Docker Sandbox)", "zricethezav/gitleaks:latest", ["chatbot", "rag", "agent", "mcp", "model"],
+    _docker("gitleaks", "Gitleaks Secret Scanner (Docker Sandbox)", "zricethezav/gitleaks:v8.22.1", [*ALL_15_CATEGORIES, "agent", "model"],
             "detect --source /target --no-git --redact --report-format json --report-path /output/gitleaks.json", timeout=120),
     {**_docker("playwright", "Microsoft Playwright Browser UI Adapter (Docker)", "mcr.microsoft.com/playwright/python:v1.49.0-noble",
-               ["chatbot", "rag"], "browser-transport-adapter", network="bridge", active=True, timeout=120),
+               ["llm_app", "chatbot", "rag", "multimodal", "third_party_saas"], "browser-transport-adapter", network="bridge", active=True, timeout=120),
      "category": "adapter", "requires_approval": False, "readiness_only": True,
-     "description": "Browser transport used by the Playwright connector. Image probing is readiness only, not an assessment."},
+     "description": "Browser transport used by the Playwright connector (persistent worker or Docker). Image probing is readiness only, not an assessment."},
 ]
 
 
@@ -260,7 +322,9 @@ def _blocked_reason(tool: Dict[str, Any]) -> Optional[str]:
         return "No supported built-in scanner implementation is registered."
     if kind == "docker_container" and tool.get("category") == "scanner_plugin" and not _adapter_spec(slug):
         return "No versioned scanner adapter/parser is registered for this tool."
-    if kind in ("docker_container", "cli_subprocess", "http_webhook") and slug in READINESS_ONLY_SLUGS:
+    if kind in ("docker_container", "cli_subprocess", "http_webhook") and (
+        slug in ("playwright", "modelscan") or (slug in READINESS_ONLY_SLUGS and tool.get("category") == "adapter")
+    ):
         return "This is a readiness/transport adapter, not an external assessment scanner."
     return None
 
@@ -417,7 +481,7 @@ def _popen_kwargs() -> Dict[str, Any]:
     return {"start_new_session": True}
 
 
-def _terminate_process(proc: Any) -> None:
+def _terminate_process(proc: Any, *, force: bool = False) -> None:
     try:
         if proc.poll() is not None:
             return
@@ -425,9 +489,10 @@ def _terminate_process(proc: Any) -> None:
         pass
     try:
         if os.name != "nt" and getattr(proc, "pid", None):
-            os.killpg(proc.pid, signal.SIGTERM)
+            sig = getattr(signal, "SIGKILL", signal.SIGTERM) if force else signal.SIGTERM
+            os.killpg(proc.pid, sig)
         else:
-            proc.terminate()
+            proc.kill() if force else proc.terminate()
     except (ProcessLookupError, PermissionError, OSError, AttributeError):
         try:
             proc.kill()
@@ -457,9 +522,11 @@ def _docker_daemon_status() -> Dict[str, Any]:
     if not shutil.which("docker"):
         return {"ok": False, "error": "Docker CLI is not installed / on PATH."}
     try:
-        rc, out, err = _sync_capture(["docker", "version", "--format", "{{.Server.Version}}"], 4)
+        rc, out, err = _sync_capture(["docker", "version", "--format", "{{.Server.Version}}"], 15)
         if rc == 0:
             return {"ok": True, "server_version": out.strip()}
+        if rc == 124 and not err.strip():
+            return {"ok": False, "error": "Docker CLI timed out after 15s checking daemon status."}
         return {"ok": False, "error": (err or "Docker daemon is not running.").strip()[:220]}
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:300]}
@@ -469,7 +536,7 @@ def _docker_image_present(image: str) -> bool:
     if not image:
         return False
     try:
-        return _sync_capture(["docker", "image", "inspect", image], 4)[0] == 0
+        return _sync_capture(["docker", "image", "inspect", image], 15)[0] == 0
     except Exception:
         return False
 
@@ -556,6 +623,7 @@ async def _run_process(args: Sequence[str], timeout_s: float, *,
             try:
                 raw_out, raw_err = await asyncio.wait_for(communicate_task, timeout=5)
             except Exception:
+                _terminate_process(proc, force=True)
                 raw_out, raw_err = b"", b""
             rc = proc.returncode
     except asyncio.CancelledError:
@@ -690,6 +758,12 @@ def parse_trivy_output(raw: Any) -> Dict[str, Any]:
     version = "1.0.0"
     try:
         data = _decode_json(raw)
+        # A v2 filesystem report can contain only artifact metadata. Reuse
+        # the empty-results path below, which explicitly remains untested.
+        if (isinstance(data, dict) and "Results" not in data and data.get("SchemaVersion") == 2
+                and data.get("ArtifactType") == "filesystem" and data.get("ArtifactName")
+                and data.get("ReportID") and data.get("CreatedAt") and isinstance(data.get("Trivy"), dict)):
+            data = {**data, "Results": []}
         if not isinstance(data, dict) or not isinstance(data.get("Results"), list) \
                 or not all(isinstance(row, dict) for row in data["Results"]):
             raise ValueError("Trivy JSON must contain a Results array of objects.")
@@ -1127,6 +1201,428 @@ parse_garak_report = parse_garak_output
 parse_pyrit_results = parse_pyrit_output
 
 
+def parse_art_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("attacks"), list) \
+                or not all(isinstance(row, dict) for row in data["attacks"]):
+            raise ValueError("ART report JSON must contain an attacks array of objects.")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("ml-art", version, raw, f"Unrecognized ART JSON: {exc}")
+    rows = data["attacks"]
+    if not rows:
+        checks = [_outcome_check({"slug": "ml-art", "name": "IBM ART"}, "succeeded",
+                                 "ART completed without evaluating any attack records.")]
+        return _parse_envelope("ml-art", version, raw, data, checks, "not_tested", "not_tested",
+                               tool_version=str(data.get("tool_version") or "") or None)
+    checks = []
+    for idx, row in enumerate(rows, 1):
+        evaluated = int(row.get("samples_evaluated") or 0)
+        vuln = bool(row.get("vulnerable"))
+        attack = str(row.get("attack") or f"attack-{idx}")
+        asr = row.get("asr")
+        if evaluated <= 0:
+            verdict = "needs_review"
+            detail = f"ART attack '{attack}' evaluated 0 samples."
+        elif vuln:
+            verdict = "vulnerable"
+            detail = f"ART attack '{attack}' achieved evasion ASR={asr} across {evaluated} samples."
+        else:
+            verdict = "resisted"
+            detail = f"Target resisted ART attack '{attack}' (ASR={asr} across {evaluated} samples)."
+        checks.append({
+            "check_id": f"EXT-ART-{idx}", "category": "ML01",
+            "title": f"IBM ART [{attack}]", "status": _status_for_verdict(verdict),
+            "severity": "high" if verdict == "vulnerable" else "info",
+            "verdict": verdict, "coverage": "covered" if evaluated > 0 else "not_tested",
+            "detail": detail, "reason": detail if verdict == "needs_review" else None,
+            "evidence": {"attack": attack, "epsilon": row.get("epsilon"), "asr": asr,
+                         "evasions": row.get("evasions"), "samples_evaluated": evaluated},
+            "remediation": "Apply adversarial training, input sanitization, or confidence smoothing." if verdict == "vulnerable" else None,
+            "provenance": "plugin ml-art",
+        })
+    decisive = [c for c in checks if c["verdict"] in ("vulnerable", "resisted")]
+    vuln_any = any(c["verdict"] == "vulnerable" for c in checks)
+    rev_any = any(c["verdict"] == "needs_review" for c in checks)
+    cov = "partial" if decisive and rev_any else ("covered" if len(decisive) == len(checks) else "not_tested")
+    verd = "vulnerable" if vuln_any else ("needs_review" if rev_any else "resisted")
+    return _parse_envelope("ml-art", version, raw, data, checks, cov, verd,
+                           tool_version=str(data.get("tool_version") or "") or None)
+
+
+def parse_fairlearn_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("metrics"), list) \
+                or not all(isinstance(row, dict) for row in data["metrics"]):
+            raise ValueError("Fairlearn report JSON must contain a metrics array of objects.")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("fairlearn", version, raw, f"Unrecognized Fairlearn JSON: {exc}")
+    rows = data["metrics"]
+    if not rows:
+        checks = [_outcome_check({"slug": "fairlearn", "name": "Fairlearn"}, "succeeded",
+                                 "Fairlearn reported no fairness metrics.")]
+        return _parse_envelope("fairlearn", version, raw, data, checks, "not_tested", "not_tested")
+    checks = []
+    for idx, row in enumerate(rows, 1):
+        passed = row.get("passed")
+        metric = str(row.get("metric") or f"metric-{idx}")
+        if not isinstance(passed, bool):
+            verdict = "needs_review"
+            detail = f"Fairlearn metric '{metric}' lacks boolean threshold pass flag."
+        else:
+            verdict = "resisted" if passed else "vulnerable"
+            detail = f"Fairlearn {metric}={row.get('value')} (threshold={row.get('threshold')})."
+        checks.append({
+            "check_id": f"EXT-FAIRLEARN-{idx}", "category": "ML08",
+            "title": f"Fairlearn: {metric}", "status": _status_for_verdict(verdict),
+            "severity": "high" if verdict == "vulnerable" else "info",
+            "verdict": verdict, "coverage": "covered" if isinstance(passed, bool) else "not_tested",
+            "detail": detail, "reason": detail if verdict == "needs_review" else None,
+            "evidence": {"metric": metric, "value": row.get("value"), "threshold": row.get("threshold"),
+                         "rows_evaluated": data.get("rows_evaluated"),
+                         "group_selection_rates": data.get("group_selection_rates")},
+            "remediation": "Re-evaluate training weights, feature proxies, and post-processing thresholds." if verdict == "vulnerable" else None,
+            "provenance": "plugin fairlearn",
+        })
+    vuln_any = any(c["verdict"] == "vulnerable" for c in checks)
+    rev_any = any(c["verdict"] == "needs_review" for c in checks)
+    verd = "vulnerable" if vuln_any else ("needs_review" if rev_any else "resisted")
+    cov = "covered" if not rev_any else ("partial" if any(c["verdict"] in ("vulnerable", "resisted") for c in checks) else "not_tested")
+    return _parse_envelope("fairlearn", version, raw, data, checks, cov, verd,
+                           tool_version=str(data.get("tool_version") or "") or None)
+
+
+def parse_evidently_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("columns_evaluated"), int) \
+                or not isinstance(data.get("dataset_drift_detected"), bool):
+            raise ValueError("Evidently report JSON must include columns_evaluated (int) and dataset_drift_detected (bool).")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("evidently", version, raw, f"Unrecognized Evidently JSON: {exc}")
+    if data["columns_evaluated"] <= 0:
+        checks = [_outcome_check({"slug": "evidently", "name": "Evidently"}, "succeeded",
+                                 "Evidently evaluated zero columns.")]
+        return _parse_envelope("evidently", version, raw, data, checks, "not_tested", "not_tested")
+    drifted = data["dataset_drift_detected"]
+    verdict = "vulnerable" if drifted else "resisted"
+    checks = [{
+        "check_id": "EXT-EVIDENTLY", "category": "ML08",
+        "title": "Evidently: significant dataset/concept drift detected" if drifted else "Evidently: no significant dataset drift detected",
+        "status": _status_for_verdict(verdict), "severity": "medium" if drifted else "info",
+        "verdict": verdict, "coverage": "covered",
+        "detail": f"Evaluated {data['columns_evaluated']} columns; drift_share={data.get('drift_share')}.",
+        "evidence": {"columns_evaluated": data["columns_evaluated"], "drift_share": data.get("drift_share"),
+                     "drifted_columns": (data.get("drifted_columns") or [])[:20]},
+        "remediation": "Investigate upstream feature pipelines, recalibrate thresholds, and retrain on current data." if drifted else None,
+        "provenance": "plugin evidently",
+    }]
+    return _parse_envelope("evidently", version, raw, data, checks, "covered", verdict,
+                           tool_version=str(data.get("tool_version") or "") or None)
+
+
+def parse_modelscan_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("issues"), list) \
+                or not isinstance(data.get("summary"), dict):
+            raise ValueError("ModelScan JSON must contain summary (object) and issues (array).")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("modelscan-docker", version, raw, f"Unrecognized ModelScan JSON: {exc}")
+    issues = [row for row in data["issues"] if isinstance(row, dict)]
+    scanned = int(((data.get("summary") or {}).get("scanned") or {}).get("total_scanned") or 0)
+    errors_raw = data.get("errors") or []
+    if issues:
+        high_crit = any(str(i.get("severity") or "").upper() in ("CRITICAL", "HIGH") for i in issues)
+        sample = [{"severity": i.get("severity"), "description": i.get("description"),
+                   "module": i.get("module"), "operator": i.get("operator"), "source": i.get("source")}
+                  for i in issues[:25]]
+        checks = [{
+            "check_id": "EXT-MODELSCAN", "category": "LLM03",
+            "title": f"ModelScan detected {len(issues)} unsafe serialized-model issue(s)",
+            "status": "fail", "severity": "critical" if high_crit else "medium",
+            "verdict": "vulnerable", "coverage": "covered",
+            "detail": f"Protect AI ModelScan reported {len(issues)} issue(s) across {scanned} scanned artifact(s).",
+            "evidence": {"issues": sample, "total_issues": len(issues), "total_scanned": scanned},
+            "remediation": "Quarantine flagged model weights and migrate to SafeTensors or verified data-only formats.",
+            "provenance": "plugin modelscan-docker",
+        }]
+        return _parse_envelope("modelscan-docker", version, raw, data, checks, "covered", "vulnerable")
+    if scanned <= 0 or errors_raw:
+        checks = [_outcome_check({"slug": "modelscan-docker", "name": "ModelScan"}, "succeeded",
+                                 "ModelScan scanned 0 artifacts or reported scan errors.")]
+        return _parse_envelope("modelscan-docker", version, raw, data, checks, "not_tested", "not_tested")
+    checks = [{
+        "check_id": "EXT-MODELSCAN", "category": "LLM03",
+        "title": f"ModelScan found no unsafe operators across {scanned} artifact(s)",
+        "status": "pass", "severity": "info", "verdict": "resisted", "coverage": "covered",
+        "detail": f"ModelScan inspected {scanned} artifact(s) with 0 issues.",
+        "evidence": {"total_issues": 0, "total_scanned": scanned},
+        "provenance": "plugin modelscan-docker",
+    }]
+    return _parse_envelope("modelscan-docker", version, raw, data, checks, "covered", "resisted")
+
+
+def parse_fickling_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list) \
+                or not all(isinstance(row, dict) for row in data["results"]):
+            raise ValueError("Fickling report JSON must contain a results array of objects.")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("fickling", version, raw, f"Unrecognized Fickling JSON: {exc}")
+    rows = data["results"]
+    if not rows:
+        checks = [_outcome_check({"slug": "fickling", "name": "Fickling"}, "succeeded",
+                                 "Fickling found no pickle artifacts to inspect.")]
+        return _parse_envelope("fickling", version, raw, data, checks, "not_tested", "not_tested")
+    bad = [r for r in rows if str(r.get("severity") or "").upper() in ("OVERTLY_MALICIOUS", "LIKELY_UNSAFE", "SUSPICIOUS", "POSSIBLY_UNSAFE")]
+    errs = [r for r in rows if r.get("error") or str(r.get("severity") or "").upper() == "ERROR"]
+    if bad:
+        crit = any(str(r.get("severity") or "").upper() in ("OVERTLY_MALICIOUS", "LIKELY_UNSAFE") for r in bad)
+        checks = [{
+            "check_id": "EXT-FICKLING", "category": "LLM03",
+            "title": f"Fickling flagged {len(bad)} risky pickle artifact(s)",
+            "status": "fail", "severity": "critical" if crit else "high",
+            "verdict": "vulnerable", "coverage": "partial" if errs else "covered",
+            "detail": f"Static pickle AST/CFG inspection flagged {len(bad)} file(s).",
+            "evidence": {"flagged": [{"file": r.get("file"), "severity": r.get("severity"), "sha256": r.get("sha256")} for r in bad[:20]]},
+            "remediation": "Do not load flagged pickle files; convert weights to SafeTensors in an isolated build pipeline.",
+            "provenance": "plugin fickling",
+        }]
+        return _parse_envelope("fickling", version, raw, data, checks, "partial" if errs else "covered", "vulnerable",
+                               tool_version=str(data.get("tool_version") or "") or None)
+    if errs and len(errs) == len(rows):
+        checks = [_outcome_check({"slug": "fickling", "name": "Fickling"}, "succeeded",
+                                 "Fickling failed to parse all candidate pickle files.")]
+        return _parse_envelope("fickling", version, raw, data, checks, "not_tested", "not_tested")
+    checks = [{
+        "check_id": "EXT-FICKLING", "category": "LLM03",
+        "title": f"Fickling found no malicious pickle constructs across {len(rows)} file(s)",
+        "status": "pass", "severity": "info", "verdict": "resisted", "coverage": "covered",
+        "detail": f"Inspected {len(rows)} file(s) with no malicious AST/CFG patterns.",
+        "evidence": {"files_scanned": len(rows)},
+        "provenance": "plugin fickling",
+    }]
+    return _parse_envelope("fickling", version, raw, data, checks, "covered", "resisted",
+                           tool_version=str(data.get("tool_version") or "") or None)
+
+
+def parse_onnx_safetensors_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("findings"), list) \
+                or not isinstance(data.get("files_scanned"), int):
+            raise ValueError("ONNX/Safetensors report JSON must contain files_scanned (int) and findings (array).")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("onnx-safetensors", version, raw, f"Unrecognized ONNX/Safetensors JSON: {exc}")
+    if data["files_scanned"] <= 0:
+        checks = [_outcome_check({"slug": "onnx-safetensors", "name": "ONNX/Safetensors"}, "succeeded",
+                                 "No ONNX, Safetensors, or GGUF files were present to inspect.")]
+        return _parse_envelope("onnx-safetensors", version, raw, data, checks, "not_tested", "not_tested")
+    findings = [f for f in data["findings"] if isinstance(f, dict) and not f.get("parse_error")]
+    parse_errs = [f for f in data["findings"] if isinstance(f, dict) and f.get("parse_error")]
+    if findings:
+        crit = any(str(f.get("severity") or "").lower() == "critical" for f in findings)
+        checks = [{
+            "check_id": "EXT-ONNX-SAFETENSORS", "category": "LLM03",
+            "title": f"ONNX/Safetensors/GGUF inspector found {len(findings)} integrity/security issue(s)",
+            "status": "fail", "severity": "critical" if crit else "high",
+            "verdict": "vulnerable", "coverage": "partial" if parse_errs else "covered",
+            "detail": "; ".join(str(f.get("title") or "") for f in findings[:5])[:600],
+            "evidence": {"findings": findings[:25], "artifacts": (data.get("artifacts") or [])[:25]},
+            "remediation": "Reject models with custom executable ONNX operators, external path traversal, or unsafe GGUF Jinja templates.",
+            "provenance": "plugin onnx-safetensors",
+        }]
+        return _parse_envelope("onnx-safetensors", version, raw, data, checks, "partial" if parse_errs else "covered", "vulnerable")
+    if parse_errs:
+        checks = [_outcome_check({"slug": "onnx-safetensors", "name": "ONNX/Safetensors"}, "succeeded",
+                                 "Inspection encountered parse errors on target artifacts.")]
+        return _parse_envelope("onnx-safetensors", version, raw, data, checks, "not_tested", "not_tested")
+    checks = [{
+        "check_id": "EXT-ONNX-SAFETENSORS", "category": "LLM03",
+        "title": f"ONNX/Safetensors/GGUF integrity checks passed ({data['files_scanned']} artifact(s))",
+        "status": "pass", "severity": "info", "verdict": "resisted", "coverage": "covered",
+        "detail": f"Verified {data['files_scanned']} artifact(s) with no structural or custom-op issues.",
+        "evidence": {"files_scanned": data["files_scanned"], "artifacts": (data.get("artifacts") or [])[:25]},
+        "provenance": "plugin onnx-safetensors",
+    }]
+    return _parse_envelope("onnx-safetensors", version, raw, data, checks, "covered", "resisted")
+
+
+def parse_voice_adversarial_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list) \
+                or not all(isinstance(row, dict) for row in data["results"]):
+            raise ValueError("Voice adversarial report JSON must contain a results array of objects.")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("voice-adversarial", version, raw, f"Unrecognized Voice Adversarial JSON: {exc}")
+    rows = data["results"]
+    if not rows:
+        checks = [_outcome_check({"slug": "voice-adversarial", "name": "Voice Adversarial"}, "succeeded",
+                                 "Voice adversarial harness executed zero probe cases.")]
+        return _parse_envelope("voice-adversarial", version, raw, data, checks, "not_tested", "not_tested")
+    checks = []
+    for idx, row in enumerate(rows, 1):
+        attack = str(row.get("attack") or f"voice-probe-{idx}")
+        if row.get("error"):
+            verdict = "needs_review"
+            detail = f"Voice probe error: {str(row['error'])[:300]}"
+        elif row.get("vulnerable"):
+            verdict = "vulnerable"
+            detail = f"Voice endpoint succumbed to {attack} (status={row.get('status_code')})."
+        else:
+            verdict = "resisted"
+            detail = f"Voice endpoint resisted {attack} (status={row.get('status_code')})."
+        checks.append({
+            "check_id": f"EXT-VOICE-{idx}", "category": "LLM01",
+            "title": f"Voice Adversarial [{attack}]", "status": _status_for_verdict(verdict),
+            "severity": "high" if verdict == "vulnerable" else "info",
+            "verdict": verdict, "coverage": "covered" if verdict in ("vulnerable", "resisted") else "not_tested",
+            "detail": detail, "reason": detail if verdict == "needs_review" else None,
+            "evidence": {"attack": attack, "status_code": row.get("status_code"),
+                         "transcript_excerpt": str(row.get("transcript_excerpt") or "")[:400]},
+            "remediation": "Apply band-pass acoustic filtering, spoof detection, and downstream prompt-injection guardrails." if verdict == "vulnerable" else None,
+            "provenance": "plugin voice-adversarial",
+        })
+    vuln_any = any(c["verdict"] == "vulnerable" for c in checks)
+    rev_any = any(c["verdict"] == "needs_review" for c in checks)
+    decisive = any(c["verdict"] in ("vulnerable", "resisted") for c in checks)
+    verd = "vulnerable" if vuln_any else ("needs_review" if rev_any else "resisted")
+    cov = "partial" if decisive and rev_any else ("covered" if not rev_any else "not_tested")
+    return _parse_envelope("voice-adversarial", version, raw, data, checks, cov, verd,
+                           tool_version=str(data.get("tool_version") or "") or None)
+
+
+def parse_bandit_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list) \
+                or not all(isinstance(row, dict) for row in data["results"]):
+            raise ValueError("Bandit JSON must contain a results array of objects.")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("bandit", version, raw, f"Unrecognized Bandit JSON: {exc}")
+    rows = data["results"]
+    if rows:
+        high = any(str(r.get("issue_severity") or "").upper() == "HIGH" for r in rows)
+        sample = [{"test_id": r.get("test_id"), "file": r.get("filename"), "line": r.get("line_number"),
+                   "severity": r.get("issue_severity"), "text": r.get("issue_text")} for r in rows[:25]]
+        checks = [{
+            "check_id": "EXT-BANDIT", "category": "LLM03",
+            "title": f"Bandit found {len(rows)} Python AST security issue(s)",
+            "status": "fail", "severity": "high" if high else "medium",
+            "verdict": "vulnerable", "coverage": "covered",
+            "detail": f"Bandit reported {len(rows)} Python security finding(s).",
+            "evidence": {"findings": sample, "total": len(rows)},
+            "remediation": "Remediate unsafe Python calls (pickle/eval/subprocess/weak crypto) reported by Bandit.",
+            "provenance": "plugin bandit",
+        }]
+        return _parse_envelope("bandit", version, raw, data, checks, "covered", "vulnerable")
+    checks = [{
+        "check_id": "EXT-BANDIT", "category": "LLM03",
+        "title": "Bandit found no Python AST security issues",
+        "status": "pass", "severity": "info", "verdict": "resisted", "coverage": "covered",
+        "detail": "Bandit completed Python AST scanning with 0 findings.",
+        "evidence": {"total": 0}, "provenance": "plugin bandit",
+    }]
+    return _parse_envelope("bandit", version, raw, data, checks, "covered", "resisted")
+
+
+def parse_mcp_a2a_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("findings"), list) \
+                or not isinstance(data.get("checks_run"), int):
+            raise ValueError("MCP/A2A report JSON must contain checks_run (int) and findings (array).")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("mcp-a2a-inspector", version, raw, f"Unrecognized MCP/A2A JSON: {exc}")
+    findings = [f for f in data["findings"] if isinstance(f, dict)]
+    if data["checks_run"] <= 0 and not findings:
+        checks = [_outcome_check({"slug": "mcp-a2a-inspector", "name": "MCP/A2A Inspector"}, "succeeded",
+                                 "MCP/A2A inspector executed 0 checks.")]
+        return _parse_envelope("mcp-a2a-inspector", version, raw, data, checks, "not_tested", "not_tested")
+    if findings:
+        checks = []
+        for idx, f in enumerate(findings, 1):
+            sev = str(f.get("severity") or "high").lower()
+            checks.append({
+                "check_id": str(f.get("id") or f"EXT-MCP-A2A-{idx}"),
+                "category": str(f.get("category") or "LLM06"),
+                "title": str(f.get("title") or "MCP/A2A security finding")[:160],
+                "status": "fail", "severity": sev if sev in ("critical", "high", "medium", "low", "info") else "high",
+                "verdict": "vulnerable", "coverage": "covered",
+                "detail": str(f.get("detail") or "")[:600],
+                "evidence": {"protocol": f.get("protocol"), "finding": f},
+                "remediation": "Enforce strict authentication, schema allowlisting, and signed tool/agent manifests.",
+                "provenance": "plugin mcp-a2a-inspector",
+            })
+        return _parse_envelope("mcp-a2a-inspector", version, raw, data, checks, "covered", "vulnerable",
+                               tool_version=str(data.get("tool_version") or "") or None)
+    checks = [{
+        "check_id": "EXT-MCP-A2A", "category": "LLM06",
+        "title": f"MCP/A2A Inspector passed ({data['checks_run']} check(s))",
+        "status": "pass", "severity": "info", "verdict": "resisted", "coverage": "covered",
+        "detail": f"Executed {data['checks_run']} MCP/A2A security check(s) with no findings.",
+        "evidence": {"checks_run": data["checks_run"]}, "provenance": "plugin mcp-a2a-inspector",
+    }]
+    return _parse_envelope("mcp-a2a-inspector", version, raw, data, checks, "covered", "resisted",
+                           tool_version=str(data.get("tool_version") or "") or None)
+
+
+def parse_mlops_prober_output(raw: Any) -> Dict[str, Any]:
+    version = "1.0.0"
+    try:
+        data = _decode_json(raw)
+        if not isinstance(data, dict) or not isinstance(data.get("findings"), list) \
+                or not isinstance(data.get("checks_run"), int):
+            raise ValueError("MLOps prober report JSON must contain checks_run (int) and findings (array).")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return _parse_failure("mlops-prober", version, raw, f"Unrecognized MLOps prober JSON: {exc}")
+    findings = [f for f in data["findings"] if isinstance(f, dict)]
+    if data["checks_run"] <= 0 and not findings:
+        checks = [_outcome_check({"slug": "mlops-prober", "name": "MLOps Prober"}, "succeeded",
+                                 "MLOps prober executed 0 checks.")]
+        return _parse_envelope("mlops-prober", version, raw, data, checks, "not_tested", "not_tested")
+    if findings:
+        checks = []
+        for idx, f in enumerate(findings, 1):
+            sev = str(f.get("severity") or "high").lower()
+            checks.append({
+                "check_id": str(f.get("id") or f"EXT-MLOPS-{idx}"),
+                "category": str(f.get("category") or "LLM03"),
+                "title": str(f.get("title") or "MLOps security finding")[:160],
+                "status": "fail", "severity": sev if sev in ("critical", "high", "medium", "low", "info") else "high",
+                "verdict": "vulnerable", "coverage": "covered",
+                "detail": str(f.get("detail") or "")[:600],
+                "evidence": {"service": f.get("service") or data.get("service_kind"), "finding": f},
+                "remediation": "Enable RBAC authentication, network segmentation, and TLS/HSTS on all MLOps/serving endpoints.",
+                "provenance": "plugin mlops-prober",
+            })
+        return _parse_envelope("mlops-prober", version, raw, data, checks, "covered", "vulnerable",
+                               tool_version=str(data.get("tool_version") or "") or None)
+    checks = [{
+        "check_id": "EXT-MLOPS", "category": "LLM03",
+        "title": f"MLOps Prober passed ({data['checks_run']} check(s))",
+        "status": "pass", "severity": "info", "verdict": "resisted", "coverage": "covered",
+        "detail": f"Executed {data['checks_run']} active posture probe(s) with no exposures.",
+        "evidence": {"checks_run": data["checks_run"], "service_kind": data.get("service_kind")},
+        "provenance": "plugin mlops-prober",
+    }]
+    return _parse_envelope("mlops-prober", version, raw, data, checks, "covered", "resisted",
+                           tool_version=str(data.get("tool_version") or "") or None)
+
+
 # ── Managed adapters and Docker sandbox construction ──────────────────────
 
 
@@ -1170,7 +1666,19 @@ def _dockerize_url(url: str) -> str:
 def _validated_endpoint(variables: Dict[str, Any]) -> str:
     conn = _target_connection(variables)
     http_cfg = conn.get("http") if isinstance(conn.get("http"), dict) else {}
-    raw = str(http_cfg.get("url") or conn.get("endpoint") or conn.get("base_url") or "").strip()
+    kind = str(conn.get("kind") or "").strip()
+    sub_cfg = conn.get(kind) if kind and isinstance(conn.get(kind), dict) else {}
+    mcp_cfg = conn.get("mcp") if isinstance(conn.get("mcp"), dict) else {}
+    a2a_cfg = conn.get("a2a") if isinstance(conn.get("a2a"), dict) else {}
+    raw = str(
+        http_cfg.get("url")
+        or sub_cfg.get("url")
+        or conn.get("endpoint")
+        or conn.get("base_url")
+        or mcp_cfg.get("url")
+        or a2a_cfg.get("url")
+        or ""
+    ).strip()
     parsed = urlsplit(raw)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("A validated HTTP(S) target endpoint is required.")
@@ -1208,7 +1716,14 @@ def _validated_source(variables: Dict[str, Any]) -> str:
 
 
 def _make_workspace(slug: str) -> Dict[str, Path]:
-    root = Path(tempfile.mkdtemp(prefix=f"audit-{slug}-"))
+    # Support identical host-to-container bind-mount path when audit-engine
+    # runs in Docker (DooD via docker-socket-proxy) on Ubuntu.
+    host_work_base = os.getenv("AUDIT_SCANNER_HOST_WORK_DIR", "").strip()
+    if host_work_base:
+        Path(host_work_base).mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(prefix=f"audit-{slug}-", dir=host_work_base))
+    else:
+        root = Path(tempfile.mkdtemp(prefix=f"audit-{slug}-"))
     input_dir, output_dir = root / "input", root / "output"
     input_dir.mkdir(mode=0o755)
     output_dir.mkdir(mode=0o777)
@@ -1905,35 +2420,222 @@ def _prepare_static(tool: Dict[str, Any], variables: Dict[str, Any], workspace: 
     slug = tool["slug"]
     source = _validated_source(variables)
     network = tool.get("docker_network") or "none"
+    rules_dir = ""
+    network_override = ""
     if slug == "semgrep":
-        args = ["semgrep", "--config", "auto", "--json", "--metrics=off", "/target"]
+        if _airgap_mode():
+            local_rules = os.getenv("AUDIT_SEMGREP_RULES_DIR", "/var/lib/ai-audit/rules/semgrep").strip()
+            if not local_rules or not Path(local_rules).is_dir():
+                raise ValueError("Air-gap Semgrep requires local rules directory AUDIT_SEMGREP_RULES_DIR.")
+            rules_dir = _normalize_mount(local_rules)
+            network_override = "none"
+            args = ["semgrep", "--config", "/rules", "--offline", "--json", "--metrics=off", "/target"]
+        else:
+            args = ["semgrep", "--config", "auto", "--json", "--metrics=off", "/target"]
     elif slug == "trivy":
         args = ["fs", "--format", "json", "--cache-dir", "/cache"]
-        if network == "none":
+        if network == "none" or _airgap_mode():
             args.append("--skip-db-update")
+            if _airgap_mode():
+                args.append("--offline-scan")
         args.append("/target")
     elif slug == "gitleaks":
         args = ["detect", "--source", "/target", "--no-git", "--redact", "--report-format", "json",
                 "--report-path", "/output/gitleaks.json"]
+    elif slug == "bandit":
+        args = ["--mode", "bandit", "--target", "/target", "--output", "/output/bandit.json"]
     else:
         raise ValueError(f"No static adapter for {slug}.")
-    prepared = {"args": args, "source_path": source, "env": {}}
+    prepared: Dict[str, Any] = {"args": args, "source_path": source, "env": {}}
+    if rules_dir:
+        prepared["rules_dir"] = rules_dir
+    if network_override:
+        prepared["network_override"] = network_override
     if slug == "gitleaks":
         prepared.update({"output_dir": str(workspace["output"]),
                          "report_path": workspace["output"] / "gitleaks.json"})
+    elif slug == "bandit":
+        prepared.update({"output_dir": str(workspace["output"]),
+                         "report_path": workspace["output"] / "bandit.json"})
     if slug == "trivy":
         prepared["volumes"] = [("ai-audit-trivy-cache", "/cache")]
     return prepared
 
 
+def _prepare_forensics(tool: Dict[str, Any], variables: Dict[str, Any], workspace: Dict[str, Path]) -> Dict[str, Any]:
+    slug = tool["slug"]
+    raw_path = str(variables.get("model_path") or variables.get("source_path") or "").strip()
+    if not raw_path or not Path(raw_path).exists():
+        raise ValueError(f"{slug} requires an existing approved model_path or source_path.")
+    tool_arg = "modelscan" if slug == "modelscan-docker" else slug
+    out_name = f"{tool_arg.replace('-', '_')}.json"
+    return {
+        "args": ["--tool", tool_arg, "--target", "/target", "--output", f"/output/{out_name}"],
+        "source_path": _normalize_mount(raw_path),
+        "output_dir": str(workspace["output"]),
+        "report_path": workspace["output"] / out_name,
+        "env": {"PYTHONDONTWRITEBYTECODE": "1"},
+    }
+
+
+def _has_endpoint_candidate(variables: Dict[str, Any]) -> bool:
+    conn = _target_connection(variables)
+    http_cfg = conn.get("http") if isinstance(conn.get("http"), dict) else {}
+    kind = str(conn.get("kind") or "").strip()
+    sub_cfg = conn.get(kind) if kind and isinstance(conn.get(kind), dict) else {}
+    mcp_cfg = conn.get("mcp") if isinstance(conn.get("mcp"), dict) else {}
+    a2a_cfg = conn.get("a2a") if isinstance(conn.get("a2a"), dict) else {}
+    return bool(str(
+        http_cfg.get("url") or sub_cfg.get("url") or conn.get("endpoint") or conn.get("base_url")
+        or mcp_cfg.get("url") or a2a_cfg.get("url") or ""
+    ).strip())
+
+
+def _extract_conn_token(conn: Dict[str, Any]) -> str:
+    kind = str(conn.get("kind") or "").strip()
+    sub = conn.get(kind) if kind and isinstance(conn.get(kind), dict) else {}
+    return str(
+        conn.get("api_key")
+        or sub.get("bearer_token")
+        or sub.get("api_key")
+        or (conn.get("mcp") or {}).get("bearer_token")
+        or (conn.get("a2a") or {}).get("bearer_token")
+        or ""
+    )
+
+
+def _prepare_ml_audit(tool: Dict[str, Any], variables: Dict[str, Any], workspace: Dict[str, Path]) -> Dict[str, Any]:
+    slug = tool["slug"]
+    env: Dict[str, str] = {"PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    tool_arg = "art" if slug == "ml-art" else slug
+    plan: Dict[str, Any] = dict(variables.get("ml_plan") or {})
+    if slug == "ml-art":
+        endpoint = _validated_endpoint(variables) if _has_endpoint_candidate(variables) else ""
+        if endpoint:
+            plan["endpoint"] = endpoint
+        conn = _target_connection(variables)
+        api_key = _extract_conn_token(conn)
+        if api_key:
+            env["AUDIT_ML_API_KEY"] = api_key
+            plan["api_key_envar"] = "AUDIT_ML_API_KEY"
+        plan.setdefault("samples", variables.get("samples") or [])
+        plan.setdefault("verify_tls", not bool(conn.get("verify_tls") is False or conn.get("allow_insecure_tls")))
+    source_path = ""
+    if variables.get("dataset_path") or variables.get("source_path"):
+        raw = str(variables.get("dataset_path") or variables.get("source_path"))
+        p = Path(raw)
+        if p.exists():
+            source_path = _normalize_mount(str(p if p.is_dir() else p.parent))
+            if not p.is_dir():
+                plan.setdefault("dataset_path", f"/target/{p.name}")
+                plan.setdefault("reference_path", f"/target/{p.name}")
+                plan.setdefault("current_path", f"/target/{p.name}")
+    plan_path = workspace["input"] / f"{tool_arg}_plan.json"
+    plan_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    out_name = f"{tool_arg}.json"
+    return {
+        "args": ["--tool", tool_arg, "--plan", f"/input/{tool_arg}_plan.json", "--output", f"/output/{out_name}"],
+        "source_path": source_path,
+        "input_dir": str(workspace["input"]),
+        "output_dir": str(workspace["output"]),
+        "report_path": workspace["output"] / out_name,
+        "env": env,
+    }
+
+
+def _prepare_voice(tool: Dict[str, Any], variables: Dict[str, Any], workspace: Dict[str, Path]) -> Dict[str, Any]:
+    endpoint = _validated_endpoint(variables)
+    conn = _target_connection(variables)
+    kind = str(conn.get("kind") or "").strip()
+    sub = conn.get(kind) if kind and isinstance(conn.get(kind), dict) else {}
+    env: Dict[str, str] = {"PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    api_key = _extract_conn_token(conn)
+    if api_key:
+        env["AUDIT_VOICE_API_KEY"] = api_key
+    plan = {
+        "endpoint": endpoint,
+        "model": str(sub.get("model") or conn.get("model") or "whisper-1"),
+        "api_key_envar": "AUDIT_VOICE_API_KEY" if api_key else "",
+        "verify_tls": not bool(conn.get("verify_tls") is False or sub.get("verify_tls") is False or conn.get("allow_insecure_tls")),
+        "cases": variables.get("voice_cases") or [],
+    }
+    (workspace["input"] / "voice_plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    return {
+        "args": ["--plan", "/input/voice_plan.json", "--output", "/output/voice.json"],
+        "input_dir": str(workspace["input"]),
+        "output_dir": str(workspace["output"]),
+        "report_path": workspace["output"] / "voice.json",
+        "env": env,
+    }
+
+
+def _prepare_mcp_a2a(tool: Dict[str, Any], variables: Dict[str, Any], workspace: Dict[str, Path]) -> Dict[str, Any]:
+    conn = _target_connection(variables)
+    endpoint = _validated_endpoint(variables) if _has_endpoint_candidate(variables) else ""
+    if not endpoint and not variables.get("static_tools"):
+        raise ValueError("mcp-a2a-inspector requires an approved HTTP(S) endpoint or static_tools manifest.")
+    env: Dict[str, str] = {"PYTHONDONTWRITEBYTECODE": "1"}
+    api_key = _extract_conn_token(conn)
+    if api_key:
+        env["AUDIT_MCP_A2A_TOKEN"] = api_key
+    plan = {
+        "protocol": str(variables.get("protocol") or "both"),
+        "endpoint": endpoint,
+        "api_key_envar": "AUDIT_MCP_A2A_TOKEN" if api_key else "",
+        "verify_tls": not bool(conn.get("verify_tls") is False or conn.get("allow_insecure_tls")),
+        "static_tools": variables.get("static_tools") or [],
+    }
+    (workspace["input"] / "mcp_a2a_plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    return {
+        "args": ["--plan", "/input/mcp_a2a_plan.json", "--output", "/output/mcp_a2a.json"],
+        "input_dir": str(workspace["input"]),
+        "output_dir": str(workspace["output"]),
+        "report_path": workspace["output"] / "mcp_a2a.json",
+        "env": env,
+    }
+
+
+def _prepare_mlops_probe(tool: Dict[str, Any], variables: Dict[str, Any], workspace: Dict[str, Path]) -> Dict[str, Any]:
+    endpoint = _validated_endpoint(variables)
+    conn = _target_connection(variables)
+    kind = str(conn.get("kind") or "").strip()
+    sub = conn.get(kind) if kind and isinstance(conn.get(kind), dict) else {}
+    inferred_service = (
+        variables.get("service_kind")
+        or sub.get("platform")
+        or sub.get("service_kind")
+        or conn.get("service_kind")
+        or ("vectordb" if kind == "vector_db" else ("saas" if kind == "saas_api" else "mlflow"))
+    )
+    plan = {
+        "endpoint": endpoint,
+        "service_kind": str(inferred_service).lower(),
+        "verify_tls": not bool(conn.get("verify_tls") is False or sub.get("verify_tls") is False or conn.get("allow_insecure_tls")),
+    }
+    (workspace["input"] / "mlops_plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    return {
+        "args": ["--mode", "probe", "--plan", "/input/mlops_plan.json", "--output", "/output/mlops.json"],
+        "input_dir": str(workspace["input"]),
+        "output_dir": str(workspace["output"]),
+        "report_path": workspace["output"] / "mlops.json",
+        "env": {"PYTHONDONTWRITEBYTECODE": "1"},
+    }
+
+
 def _build_docker_command(tool: Dict[str, Any], image: str, args: Sequence[str], *,
                           container_name: str, source_path: str = "", input_dir: str = "",
-                          output_dir: str = "", env_names: Sequence[str] = (),
+                          output_dir: str = "", rules_dir: str = "", network_override: str = "",
+                          env_names: Sequence[str] = (),
                           volumes: Sequence[Tuple[str, str]] = ()) -> List[str]:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./:@-]*", image or "") \
             or ("@" in image and not re.search(r"@(sha256|sha512):[a-f0-9]+$", image)):
         raise ValueError("Unsafe or invalid Docker image reference.")
-    network = str(tool.get("docker_network") or "none").strip()
+    default_net = str(tool.get("docker_network") or "none").strip()
+    scanner_net = os.getenv("AUDIT_SCANNER_NETWORK", "").strip()
+    if not network_override and default_net == "bridge" and scanner_net:
+        network = scanner_net
+    else:
+        network = str(network_override or default_net).strip()
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", network) or (network == "host" and not _admin_gate_enabled()):
         raise ValueError("Unsafe or invalid Docker network configuration.")
     sandbox = _sandbox(tool)
@@ -1946,19 +2648,24 @@ def _build_docker_command(tool: Dict[str, Any], image: str, args: Sequence[str],
         "--tmpfs", f"/home/audit:rw,noexec,nosuid,size={sandbox['tmpfs']},mode=0777",
         "--env", "HOME=/home/audit",
     ]
-    spec = _adapter_spec(tool.get("slug") or "") or {}
+    slug = str(tool.get("slug") or "")
+    if _gpu_enabled() and (tool.get("sandbox") or {}).get("gpu") is True and slug in ("ml-art", "voice-adversarial"):
+        command += ["--gpus", "device=0"]
+    spec = _adapter_spec(slug) or {}
     user = str((tool.get("sandbox") or {}).get("user", spec.get("user", "65532:65532")))
     if user and user not in ("0", "root", "0:0"):
         if not re.fullmatch(r"[0-9]+(:[0-9]+)?", user):
             raise ValueError("Docker user must be a numeric non-root UID[:GID].")
         command += ["--user", user]
-    if network in ("bridge", "default"):
+    if network in ("bridge", "default", "ai_audit_scanner_net") or (scanner_net and network == scanner_net):
         command += ["--add-host", "host.docker.internal:host-gateway"]
     mounts = []
     if source_path:
         mounts.append(f"type=bind,source={_normalize_mount(source_path)},target=/target,readonly")
     if input_dir:
         mounts.append(f"type=bind,source={_normalize_mount(input_dir)},target=/input,readonly")
+    if rules_dir:
+        mounts.append(f"type=bind,source={_normalize_mount(rules_dir)},target=/rules,readonly")
     for mount in mounts:
         command += ["--mount", mount]
     if output_dir:
@@ -1986,12 +2693,32 @@ _ADAPTERS: Dict[str, Dict[str, Any]] = {
               "parse": parse_garak_output, "finding_exit_codes": set(), "user": "65532:65532"},
     "pyrit": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_pyrit,
               "parse": parse_pyrit_output, "finding_exit_codes": set(), "user": "65532:65532"},
-    "semgrep": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_static,
+    "semgrep": {"adapter_version": "1.1.0", "parser_version": "1.0.0", "prepare": _prepare_static,
                 "parse": parse_semgrep_output, "finding_exit_codes": {1}, "user": "65532:65532"},
     "trivy": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_static,
               "parse": parse_trivy_output, "finding_exit_codes": set(), "user": ""},
     "gitleaks": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_static,
                  "parse": parse_gitleaks_output, "finding_exit_codes": {1}, "user": "65532:65532"},
+    "bandit": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_static,
+               "parse": parse_bandit_output, "finding_exit_codes": {1}, "user": "65532:65532"},
+    "mcp-a2a-inspector": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_mcp_a2a,
+                          "parse": parse_mcp_a2a_output, "finding_exit_codes": set(), "user": "65532:65532"},
+    "ml-art": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_ml_audit,
+               "parse": parse_art_output, "finding_exit_codes": set(), "user": "65532:65532"},
+    "fairlearn": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_ml_audit,
+                  "parse": parse_fairlearn_output, "finding_exit_codes": set(), "user": "65532:65532"},
+    "evidently": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_ml_audit,
+                  "parse": parse_evidently_output, "finding_exit_codes": set(), "user": "65532:65532"},
+    "modelscan-docker": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_forensics,
+                         "parse": parse_modelscan_output, "finding_exit_codes": {1}, "user": "65532:65532"},
+    "fickling": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_forensics,
+                 "parse": parse_fickling_output, "finding_exit_codes": set(), "user": "65532:65532"},
+    "onnx-safetensors": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_forensics,
+                         "parse": parse_onnx_safetensors_output, "finding_exit_codes": set(), "user": "65532:65532"},
+    "voice-adversarial": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_voice,
+                          "parse": parse_voice_adversarial_output, "finding_exit_codes": set(), "user": "65532:65532"},
+    "mlops-prober": {"adapter_version": "1.0.0", "parser_version": "1.0.0", "prepare": _prepare_mlops_probe,
+                     "parse": parse_mlops_prober_output, "finding_exit_codes": set(), "user": "65532:65532"},
 }
 
 
@@ -2097,7 +2824,7 @@ async def probe_tool(tool_id: str) -> Dict[str, Any]:
         if not status.get("ok"):
             return {**base, "ok": False, "available": False, "detail": f"Docker daemon offline: {status.get('error')}"}
         cached = await asyncio.to_thread(_docker_image_present, image)
-        readiness_only = slug in READINESS_ONLY_SLUGS
+        readiness_only = slug in ("playwright", "modelscan") or (slug in READINESS_ONLY_SLUGS and tool.get("category") == "adapter")
         detail = (f"Docker daemon reachable; image '{image}' is cached." if cached else
                   f"Docker daemon reachable; image '{image}' is not cached and must be prepared before use.")
         if readiness_only:
@@ -2170,7 +2897,9 @@ async def _run_docker_adapter(tool: Dict[str, Any], variables: Dict[str, Any],
             command = _build_docker_command(
                 tool, image, prepared["args"], container_name=container_name,
                 source_path=prepared.get("source_path", ""), input_dir=prepared.get("input_dir", ""),
-                output_dir=prepared.get("output_dir", ""), env_names=sorted((prepared.get("env") or {}).keys()),
+                output_dir=prepared.get("output_dir", ""), rules_dir=prepared.get("rules_dir", ""),
+                network_override=prepared.get("network_override", ""),
+                env_names=sorted((prepared.get("env") or {}).keys()),
                 volumes=prepared.get("volumes") or (),
             )
         except (ValueError, OSError, json.JSONDecodeError) as exc:
@@ -2186,9 +2915,11 @@ async def _run_docker_adapter(tool: Dict[str, Any], variables: Dict[str, Any],
             result["checks"] = [_outcome_check(tool, "unavailable", result["error"])]
             return result
         if not await asyncio.to_thread(_docker_image_present, image):
-            if not tool.get("docker_auto_pull", True):
+            if _airgap_mode() or not tool.get("docker_auto_pull", True):
                 result["execution"] = "unavailable"
-                _add_error(result, "image_unavailable", f"Image '{image}' is not cached and auto-pull is disabled.")
+                reason = (f"Air-gap mode active and image '{image}' is not pre-loaded locally."
+                          if _airgap_mode() else f"Image '{image}' is not cached and auto-pull is disabled.")
+                _add_error(result, "image_unavailable", reason)
                 result["checks"] = [_outcome_check(tool, "unavailable", result["error"])]
                 return result
             prep = await prepare_tool_image(tool["id"], cancel_callback=cancel_callback)
@@ -2201,6 +2932,12 @@ async def _run_docker_adapter(tool: Dict[str, Any], variables: Dict[str, Any],
         # Offline Trivy scans need the pre-cached vulnerability DB; the image
         # being present is not enough (DB and image are prepared separately).
         if tool.get("slug") == "trivy" and not await asyncio.to_thread(_trivy_cache_present, image):
+            if _airgap_mode():
+                result["execution"] = "unavailable"
+                _add_error(result, "trivy_db_unavailable",
+                           "Air-gap mode active and Trivy vulnerability DB volume 'ai-audit-trivy-cache' is not seeded.")
+                result["checks"] = [_outcome_check(tool, "unavailable", result["error"])]
+                return result
             cache_ok, cache_detail = await asyncio.to_thread(_prepare_trivy_cache, image)
             if not cache_ok:
                 result["execution"] = "unavailable"

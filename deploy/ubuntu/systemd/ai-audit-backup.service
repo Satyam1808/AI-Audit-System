@@ -1,0 +1,11 @@
+[Unit]
+Description=AI System Audit Platform Encrypted Daily Backup
+Requires=docker.service
+After=docker.service ai-audit-platform.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ai-audit
+ExecStart=/bin/bash -euo pipefail -c 'STAMP=$(date -u +%Y%m%dT%H%M%SZ); OUT=/var/backups/ai-audit/$STAMP; mkdir -p "$OUT"; chmod 700 "$OUT"; docker exec ai_audit_mongodb mongodump --archive --gzip > "$OUT/mongodb.archive.gz"; docker exec ai_audit_qdrant sh -c "tar czf - /qdrant/storage" > "$OUT/qdrant-storage.tar.gz"; if [ -f /var/lib/ai-audit/engine-data/engine.key ]; then cp -p /var/lib/ai-audit/engine-data/engine.key "$OUT/engine.key"; chmod 600 "$OUT/engine.key"; fi; sha256sum "$OUT"/* > "$OUT/SHA256SUMS"; find /var/backups/ai-audit -maxdepth 1 -mindepth 1 -mtime +30 -exec rm -rf {} +'
+NoNewPrivileges=true
+PrivateTmp=true

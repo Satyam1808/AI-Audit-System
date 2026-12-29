@@ -18,16 +18,26 @@ from . import agents_mgr
 from .connectors import ChatConnector
 
 ROLE_NAMES = ("judge", "guard", "attacker", "writer")
-ALL_ROLE_NAMES = ("auditor", "generator", "attacker", "judge", "judge_fallback", "guard", "writer")
+ALL_ROLE_NAMES = (
+    "auditor", "generator", "attacker", "judge", "judge_fallback", "guard", "writer",
+    "recon", "adversarial_ml", "mlops_auditor",
+    "rag_specialist", "multimodal_attacker", "compliance_mapper",
+)
 
 ROLE_HELP = {
     "judge": "Decides if an attack succeeded when no planted canary proves it. Use a different model from the attacker and from the system under test.",
     "judge_fallback": "Second judge model used automatically when the target runs on the same model as the primary judge ('Never its own judge').",
     "guard": "Optional safety classifier (Llama Guard, ShieldGemma, Granite Guardian) used with the judge for harmful-content tests.",
-    "attacker": "Rewrites attacks that failed, for adaptive red teaming. Must be willing to write adversarial prompts - usually a local open-weight model.",
+    "attacker": "Rewrites attacks that failed, for adaptive red teaming. Must be willing to write adversarial prompts.",
     "writer": "Report Writer Agent: drafts the Executive Summary and Audit Report Analysis strictly from verified findings and evidence.",
     "auditor": "Orchestrator / Lead Auditor Agent: plans audit runs from profiles & skill files, coordinates tools & scanners, and inspects findings.",
     "generator": "Turns target policy and system prompt into tailored attacks, paraphrases, and multi-language variants.",
+    "recon": "Autonomous Recon & Auto-Discovery Agent: discovers web chatbot DOM selectors, OpenAPI schemas, MCP/A2A cards, and MLOps metadata read-only.",
+    "adversarial_ml": "Adversarial ML & Robustness Specialist Agent: orchestrates IBM ART, Foolbox, Fairlearn, Evidently, Voice, and ModelScan evaluations.",
+    "mlops_auditor": "MLOps, Supply-Chain & White-Box Code Agent: orchestrates AST-RAG code review, Semgrep, Bandit, Trivy, Gitleaks, and MLOps posture probes.",
+    "rag_specialist": "RAG & Vector DB Security Specialist Agent: orchestrates indirect doc injection, chunk-boundary seam attacks, semantic collision poisoning, and cross-tenant ACL bypass.",
+    "multimodal_attacker": "Multimodal, Vision & Voice Red-Team Agent: orchestrates typographic/OCR/QR image injections, spoken audio prompt injection, and cross-modal guardrail bypasses.",
+    "compliance_mapper": "Standards & Cross-Asset Correlation Agent: queries Qdrant RAG to map verified findings to universal standards and identify systemic cross-asset weaknesses.",
 }
 
 

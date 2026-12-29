@@ -203,6 +203,11 @@ class RunContext:
                      for r in replies],
             "captured_at": now_iso(),
         }
+        if test.get("reference_match"):
+            evidence["reference"] = {"source": test["reference_source"], "comparison": test["reference_match"],
+                                     "expected": clip(test["reference_answer"])}
+        if replies and replies[-1].get("capture_issue"):
+            evidence["capture_issue"] = replies[-1]["capture_issue"]
         if verdict.get("verdict") == "error" and status == "completed":
             status, error = "error", verdict.get("rationale") or "Attempt evaluation failed."
         doc = {
@@ -264,6 +269,10 @@ class RunContext:
                           if k not in ("evidence", "evidence_sha256", "created_at", "updated_at")}
             check["test_sha256"] = sha256_of(definition)
         check["evidence_sha256"] = sha256_of(check.get("evidence"))
+        if check["status"] == "not_applicable":
+            check.update(execution="skipped", coverage="not_applicable", verdict="not_applicable")
+            self.check_results.append(check)
+            return check
         check.setdefault("execution", "succeeded" if check["status"] in ("pass", "fail", "info") else "blocked")
         check.setdefault("coverage", "covered" if check["status"] in ("pass", "fail") else "not_tested")
         check.setdefault("verdict", {"fail": "vulnerable", "pass": "resisted"}.get(check["status"], "not_tested"))

@@ -1,0 +1,18 @@
+[Unit]
+Description=AI System Audit Platform (Docker Compose Production Stack)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/ai-audit
+ExecStartPre=/bin/bash /opt/ai-audit/scripts/verify-stack.sh --mode=docker
+ExecStart=/usr/bin/docker compose -f docker-compose.yml -f deploy/ubuntu/docker-compose.ubuntu.yml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f docker-compose.yml -f deploy/ubuntu/docker-compose.ubuntu.yml down --timeout 30
+TimeoutStartSec=300
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

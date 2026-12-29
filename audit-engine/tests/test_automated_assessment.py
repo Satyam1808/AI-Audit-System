@@ -32,7 +32,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_every_control_handles_complete_mismatch_missing_and_error(self):
         ids = set(checklist.CHECKLIST_BY_ID)
-        self.assertEqual(len(ids), 223)
+        self.assertEqual(len(ids), 323)
         self.assertEqual(ids, set(checklist.REQUIREMENTS))
         base = {"revision": "abc", "valid_from": "2026-01-01T00:00:00Z",
                 "valid_until": "2026-03-01T00:00:00Z",

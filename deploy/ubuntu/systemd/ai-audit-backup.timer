@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Encrypted Backup Timer for AI System Audit Platform
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

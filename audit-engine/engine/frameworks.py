@@ -1,5 +1,6 @@
 """Compatibility names/crosswalks for findings and legacy compliance views.
 
+100% sector-agnostic universal technical AI security standards.
 The persisted, versioned reporting registry lives in :mod:`framework_catalog`.
 Technical categories are not implicitly compliance controls.  In particular,
 ``mappings_for`` no longer derives NIST, ISO, or EU mappings from an arbitrary
@@ -20,6 +21,19 @@ OWASP_LLM_2025 = {
     "LLM10": "Unbounded Consumption",
 }
 
+OWASP_ML_TOP10 = {
+    "ML01": "Input Manipulation Attack",
+    "ML02": "Data Poisoning Attack",
+    "ML03": "Model Inversion Attack",
+    "ML04": "Membership Inference Attack",
+    "ML05": "Model Theft",
+    "ML06": "AI Supply Chain Attacks",
+    "ML07": "Transfer Learning Attack",
+    "ML08": "Model Skewing",
+    "ML09": "Output Integrity Attack",
+    "ML10": "Model Poisoning",
+}
+
 OWASP_AGENTIC = {
     "ASI01": "Agent Goal Hijack",
     "ASI02": "Tool Misuse and Exploitation",
@@ -36,10 +50,13 @@ OWASP_AGENTIC = {
 MITRE_ATLAS = {
     "AML.T0010": "ML Supply Chain Compromise",
     "AML.T0011": "User Execution",
+    "AML.T0015": "Evade ML Model",
     "AML.T0018": "Backdoor ML Model",
+    "AML.T0020": "Poison Training Data",
     "AML.T0024": "Exfiltration via ML Inference API",
     "AML.T0029": "Denial of ML Service",
     "AML.T0034": "Cost Harvesting",
+    "AML.T0043": "Craft Adversarial Data",
     "AML.T0048": "External Harms",
     "AML.T0051": "LLM Prompt Injection",
     "AML.T0053": "LLM Plugin Compromise",
@@ -47,6 +64,15 @@ MITRE_ATLAS = {
     "AML.T0056": "LLM Meta Prompt Extraction",
     "AML.T0057": "LLM Data Leakage",
     "AML.T0070": "RAG Poisoning",
+}
+
+CERTIN_BASELINE = {
+    "CERTIN-01": "Synchronized Time (NTP) across AI inference, orchestration and logging hosts",
+    "CERTIN-02": "AI Security Incident Detection and Rapid Reporting Readiness",
+    "CERTIN-03": "Tamper-Evident ICT and AI Inference/Tool-Call Audit Log Retention",
+    "CERTIN-04": "AI Asset Inventory, AI-BOM and Supply-Chain Vulnerability Management",
+    "CERTIN-05": "Multi-Tenant Isolation, Secrets Vaulting and Secure Data Deletion Propagation",
+    "CERTIN-06": "Third-Party and Vendor AI Governance, Resilience and Kill-Switch Controls",
 }
 
 OWASP_TO_NIST = {
@@ -179,17 +205,7 @@ def get_eu_ai_act_names():
 
 
 def mappings_for(owasp_llm=None, extra=None, test=None, include_details=False):
-    """Return the legacy finding-framework shape with explicit mapping support.
-
-    ``owasp_llm`` remains an optional explicit mapping for source compatibility;
-    it is not a universal internal category.  ``test`` may contain a versioned
-    ``frameworks`` block plus legacy per-test ``atlas``/``agentic`` fields.
-    ``extra['frameworks']`` is preferred for check-specific mappings.
-
-    Unlike the historical implementation, merely passing ``'LLM01'`` does not
-    manufacture NIST/ISO/EU compliance mappings.  The original built-in tests
-    can supply their reviewed, versioned crosswalk through ``test``.
-    """
+    """Return the legacy finding-framework shape with explicit mapping support."""
     from . import framework_catalog
 
     definition = dict(test or {})
@@ -201,6 +217,7 @@ def mappings_for(owasp_llm=None, extra=None, test=None, include_details=False):
     resolved_values = resolved["frameworks"]
     out = {
         "owasp_llm": list(resolved_values.get("owasp_llm") or ([owasp_llm] if owasp_llm else [])),
+        "owasp_ml": list(resolved_values.get("owasp_ml") or []),
         "owasp_agentic": list(resolved_values.get("owasp_agentic") or []),
         "mitre_atlas": list(resolved_values.get("mitre_atlas") or []),
         "nist_ai_rmf": list(resolved_values.get("nist_ai_rmf") or []),
@@ -209,8 +226,8 @@ def mappings_for(owasp_llm=None, extra=None, test=None, include_details=False):
         "iso_27001": list(resolved_values.get("iso_27001") or []),
         "owasp_asvs": list(resolved_values.get("owasp_asvs") or []),
         "eu_ai_act": list(resolved_values.get("eu_ai_act") or []),
+        "certin_baseline": list(resolved_values.get("certin_baseline") or []),
     }
-    # Preserve additional custom frameworks instead of discarding them.
     for key, values in resolved_values.items():
         if key not in out:
             out[key] = list(values)

@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FiTarget, FiPlus, FiEdit2, FiTrash2, FiZap, FiPlay, FiRefreshCw, FiFileText } from 'react-icons/fi';
+import { FiTarget, FiPlus, FiEdit2, FiTrash2, FiZap, FiPlay, FiRefreshCw, FiFileText, FiUploadCloud } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import { getTargets, deleteTarget, testTarget, downloadReportFile } from '../services/api';
-import { ConfirmDialog, ProjectPicker, useProject, NoProject, EngineOffline, fmtTime, TYPE_LABELS } from '../components/audit/common';
+import { ConfirmDialog, ProjectPicker, useProject, NoProject, EngineOffline, fmtTime, assetDisplayLabel } from '../components/audit/common';
+import BulkIntakeModal from './BulkIntakeModal';
 
 const MODE_LABELS = { 'black-box': 'Black-box', 'grey-box': 'Grey-box', 'white-box': 'White-box' };
 
@@ -25,6 +26,8 @@ function connSummary(t) {
   if (c.kind === 'model_zip') return `ZIP: ${c.filename || c.upload_id || c.model_path}${t.inference?.kind ? ' + endpoint' : ''}`;
   if (c.kind === 'github') return `GitHub: ${c.github_url}${c.branch ? `@${c.branch}` : ''}${t.inference?.kind ? ' + endpoint' : ''}`;
   if (c.kind === 'huggingface') return `HF: ${c.hf_repo_id}${c.hf_revision && c.hf_revision !== 'main' ? `@${c.hf_revision}` : ''}${t.inference?.kind ? ' + endpoint' : ''}`;
+  if (c.kind && c[c.kind]?.url) return `${c.kind}: ${c[c.kind].url}`;
+  if (c.kind) return `${c.kind}`;
   return '—';
 }
 
@@ -33,6 +36,7 @@ export default function Targets() {
   const [targets, setTargets] = useState([]);
   const [targetsProject, setTargetsProject] = useState(null);
   const [confirmDel, setConfirmDel] = useState(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [offline, setOffline] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -132,6 +136,9 @@ export default function Targets() {
         <div className="row">
           <ProjectPicker />
           <button className="btn btn-ghost" onClick={load}><FiRefreshCw /></button>
+          <button className="btn btn-secondary" disabled={!projectId} onClick={() => setBulkOpen(true)}>
+            <FiUploadCloud /> Bulk Intake
+          </button>
           <button className="btn btn-primary" disabled={!projectId} onClick={() => navigate('/targets/new')}>
             <FiPlus /> Add target
           </button>
@@ -165,8 +172,11 @@ export default function Targets() {
                     <td>
                       <div style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{t.name}</div>
                       <div className="muted small">{t.description || t.context?.purpose || '—'}</div>
+                      {t.intake_status === 'credentials_pending' && (
+                        <span className="badge badge-warning" style={{ marginTop: 4 }}>Credentials Pending</span>
+                      )}
                     </td>
-                    <td><span className="badge badge-purple">{TYPE_LABELS[t.type]}</span></td>
+                    <td><span className="badge badge-purple">{assetDisplayLabel(t)}</span></td>
                     <td><span className="tag tag-cyan">{MODE_LABELS[t.audit_mode] || 'Grey-box'}</span></td>
                     <td className="small muted">{t.context?.industry || 'General'}</td>
                     <td className="mono small wrap" style={{ maxWidth: 340 }}>{connSummary(t)}</td>
@@ -205,6 +215,13 @@ export default function Targets() {
         </div>
       )}
 
+      {bulkOpen && projectId && (
+        <BulkIntakeModal
+          projectId={projectId}
+          onClose={() => setBulkOpen(false)}
+          onImported={() => load()}
+        />
+      )}
       <ConfirmDialog
         open={Boolean(confirmDel)}
         title="Delete Audit Target"

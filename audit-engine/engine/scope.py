@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .contracts import find_unresolved_vault_refs
+
 
 def _candidates(value: str) -> List[str]:
     value = (value or "").strip()
@@ -45,15 +47,10 @@ def _match(patterns: List[str], value: str) -> bool:
             return True
         if any(c in pat for c in "*?["):
             # ANY glob metacharacter makes a pattern host-shaped: it must only
-            # match the hostname, never the full URL or path. Otherwise
-            # '*.example.gov.in' would authorize 'https://evil.com/x.example.gov.in',
-            # '10.0.0.*' would authorize 'http://10.0.0.5.evil.com/', and
-            # 'http://host:*' would authorize every path on that host.
+            # match the hostname, never the full URL or path.
             if any(fnmatch.fnmatch(h, pat) for h in host_cands):
                 return True
             continue
-        # Exact (non-glob) patterns may be a full URL, host, host:port, or
-        # file/cmd path; compare against every candidate as-is.
         for cand in cands:
             if cand == pat:
                 return True
@@ -133,25 +130,34 @@ def url_allowed(value: str, roe: Dict[str, Any]) -> bool:
     return any(_cidr_match(p, value) for p in allowed if p and "/" in p)
 
 
+def _extract_sub_urls(sub: Dict[str, Any]) -> List[str]:
+    urls: List[str] = []
+    for k in ("url", "endpoint_url", "login_url", "oauth_token_url", "agent_card_url"):
+        if sub.get(k):
+            urls.append(str(sub[k]))
+    for sec in sub.get("secondary_endpoints") or []:
+        if isinstance(sec, dict) and sec.get("url"):
+            urls.append(str(sec["url"]))
+    return urls
+
+
 def target_locations(target: Dict[str, Any]) -> List[str]:
-    """Every address the scan will touch for this target."""
+    """Every address the scan will touch for this target across all 6 connector families."""
     c = target.get("connection") or {}
     tctx = target.get("context") or {}
-    locs = []
+    locs: List[str] = []
     kind = c.get("kind")
     if kind in ("openai", "anthropic"):
         locs.append(c.get("base_url") or ("https://api.anthropic.com" if kind == "anthropic" else ""))
     elif kind == "http":
-        locs.append((c.get("http") or {}).get("url", ""))
+        locs.extend(_extract_sub_urls(c.get("http") or {}))
     elif kind == "browser":
-        locs.append((c.get("browser") or {}).get("url", ""))
+        locs.extend(_extract_sub_urls(c.get("browser") or {}))
     elif kind == "provider":
         locs.append(f"provider:{c.get('provider_id')}")
     elif kind == "model_path":
         locs.append(os.path.expandvars(os.path.expanduser(c.get("model_path", ""))))
     elif not kind and c.get("model_path"):
-        # Empty kind with model_path set is the legacy/default model-source
-        # form the runner and model_sources both accept; it must be scoped too.
         locs.append(os.path.expandvars(os.path.expanduser(c.get("model_path", ""))))
     elif kind == "model_zip":
         locs.append(c.get("model_path") or f"upload:{c.get('upload_id', 'archive')}")
@@ -163,8 +169,18 @@ def target_locations(target: Dict[str, Any]) -> List[str]:
             locs.append(repo_id)
         elif repo_id:
             locs.append(f"https://huggingface.co/{repo_id}")
-    if kind in ("browser", "http"):
-        locs.append((c.get(kind) or {}).get("login_url"))
+    elif kind in (
+        "scoring_http", "triton_v2", "grpc_inference", "event_fixture_replay",
+        "multipart_media", "base64_media", "openai_audio", "websocket_audio",
+        "a2a", "mlops_api", "k8s_readonly", "vector_db", "saas_api", "oci_registry",
+    ):
+        sub = c.get(kind) if isinstance(c.get(kind), dict) else c
+        locs.extend(_extract_sub_urls(sub))
+    elif kind == "batch_dataset":
+        sub = c.get("batch_dataset") if isinstance(c.get("batch_dataset"), dict) else c
+        if sub.get("dataset_path"):
+            locs.append(os.path.expandvars(os.path.expanduser(sub["dataset_path"])))
+
     mcp = c.get("mcp") or {}
     if mcp.get("url"):
         locs.append(mcp["url"])
@@ -215,12 +231,7 @@ def _window_days(value: Optional[str]) -> set:
 
 
 def testing_window_reason(project: Dict[str, Any], now: Optional[datetime] = None) -> Optional[str]:
-    """Validate an optional ISO interval or weekly window, failing closed.
-
-    Supported weekly form: ``Mon-Fri 22:00-06:00 Asia/Kolkata``. A missing
-    timezone means UTC. ``IST`` is accepted as Asia/Kolkata for compatibility
-    with the existing project form; new configurations should use IANA names.
-    """
+    """Validate an optional ISO interval or weekly window, failing closed."""
     raw = str((project.get("roe") or {}).get("testing_window") or "").strip()
     if not raw:
         return None
@@ -267,8 +278,6 @@ def testing_window_reason(project: Dict[str, Any], now: Optional[datetime] = Non
     elif start_minutes < end_minutes:
         allowed = local.weekday() in days and start_minutes <= minutes <= end_minutes
     else:
-        # Overnight windows start on the listed weekday. After midnight, check
-        # the previous weekday's scheduled window.
         allowed = (minutes >= start_minutes and local.weekday() in days) or \
                   (minutes <= end_minutes and (local.weekday() - 1) % 7 in days)
     return None if allowed else f"Testing is outside the approved window {raw}."
@@ -282,24 +291,44 @@ def _explicit_ip_allowed(patterns: List[str], ip: str) -> bool:
     return False
 
 
-def resolved_destination_reason(value: str, roe: Dict[str, Any],
-                                resolved_ips: Optional[List[str]] = None) -> Optional[str]:
-    """Validate every resolved A/AAAA address before an outbound connection.
+def _is_airgap_enforced(project: Optional[Dict[str, Any]] = None) -> bool:
+    if os.getenv("AUDIT_AIRGAP_MODE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    proj = project or {}
+    return str(proj.get("isolation_mode") or "").strip().lower() == "air_gapped_on_prem"
 
-    This complements (but does not replace) network-level egress policy. A
-    public hostname may not resolve to a private/loopback address unless that
-    address or network is explicitly in scope.
-    """
+
+def _mtls_config_error(target: Dict[str, Any]) -> Optional[str]:
+    conn = target.get("connection") or {}
+    candidates = [conn]
+    for v in conn.values():
+        if isinstance(v, dict):
+            candidates.append(v)
+    for cfg in candidates:
+        mode = str(cfg.get("auth_mode") or "").lower()
+        has_cert = bool((cfg.get("client_cert_pem") or "").strip())
+        has_key = bool((cfg.get("client_key_pem") or "").strip())
+        if mode == "mtls" and (not has_cert or not has_key):
+            return "mTLS authentication requires both client_cert_pem and client_key_pem."
+        if has_cert != has_key:
+            return "Incomplete mTLS configuration: supply both client_cert_pem and client_key_pem."
+    return None
+
+
+def resolved_destination_reason(value: str, roe: Dict[str, Any],
+                                resolved_ips: Optional[List[str]] = None,
+                                *, airgap: bool = False) -> Optional[str]:
+    """Validate every resolved A/AAAA address before an outbound connection."""
     if not url_allowed(value, roe):
         return f"'{value}' is excluded or outside the project's allowed targets."
     parsed = urlparse(value)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    if parsed.scheme not in ("http", "https", "ws", "wss") or not parsed.hostname:
         return None
     host = parsed.hostname
     try:
         if resolved_ips is None:
-            records = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
-                                         type=socket.SOCK_STREAM)
+            default_port = 443 if parsed.scheme in ("https", "wss") else 80
+            records = socket.getaddrinfo(host, parsed.port or default_port, type=socket.SOCK_STREAM)
             resolved_ips = sorted({record[4][0] for record in records})
         if not resolved_ips:
             return f"'{host}' did not resolve to an assessable address."
@@ -310,6 +339,8 @@ def resolved_destination_reason(value: str, roe: Dict[str, Any],
                 return f"Resolved address '{ip_text}' for '{host}' is explicitly excluded."
             restricted = (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
                           or ip.is_multicast or ip.is_unspecified)
+            if airgap and not (ip.is_private or ip.is_loopback or ip.is_link_local):
+                return (f"Air-gap isolation mode blocks outbound connection to public IP '{ip_text}' for '{host}'.")
             if restricted and not _explicit_ip_allowed(roe.get("allowed_targets") or [], ip_text):
                 return (f"Resolved address '{ip_text}' for '{host}' is private, local or otherwise restricted; "
                         "add that exact address/network to scope only when authorized.")
@@ -320,12 +351,7 @@ def resolved_destination_reason(value: str, roe: Dict[str, Any],
 
 def check_run_allowed(project: Dict[str, Any], target: Dict[str, Any],
                       resolved_locations: Optional[Dict[str, List[str]]] = None) -> Optional[str]:
-    """None if the scan may start, else the reason it may not.
-
-    `resolved_locations` optionally maps a literal location (such as
-    `provider:<id>`) to the concrete destination(s) it resolves to, so gateway
-    targets can be scope-checked against their final URLs.
-    """
+    """None if the scan may start, else the reason it may not."""
     roe = project.get("roe") or {}
     auth = project.get("authorization") or {}
     if not auth.get("confirmed"):
@@ -333,6 +359,22 @@ def check_run_allowed(project: Dict[str, Any], target: Dict[str, Any],
     window_error = testing_window_reason(project)
     if window_error:
         return window_error
+
+    # Fail closed if imported target still has pending vault credentials or unresolved ${VAULT:...} tokens
+    intake_status = str(target.get("intake_status") or "").strip().lower()
+    if intake_status == "credentials_pending":
+        return "Target has pending out-of-band vault credentials (intake_status=credentials_pending); supply secrets before executing."
+    unresolved_refs = find_unresolved_vault_refs(
+        {"connection": target.get("connection") or {}, "inference": target.get("inference") or {}, "context": target.get("context") or {}},
+        include_setup_refs=False,
+    )
+    if unresolved_refs:
+        return f"Target contains unresolved vault secret placeholder(s): {', '.join(unresolved_refs)}."
+
+    mtls_err = _mtls_config_error(target)
+    if mtls_err:
+        return mtls_err
+
     if not ((roe.get("allowed_targets") or []) or []):
         return "No allowed targets are configured for this project. Add explicit allowed targets, or '*' only if " \
                "testing is authorised against any host."
@@ -341,6 +383,8 @@ def check_run_allowed(project: Dict[str, Any], target: Dict[str, Any],
     if target.get("type") == "mcp" or mcp:
         if mcp.get("command") or mcp.get("transport", "http") not in ("http", "sse", "streamable-http") or not mcp.get("url"):
             return "A hosted MCP URL is required. Local process launch is disabled."
+
+    airgap = _is_airgap_enforced(project)
     for loc in target_locations(target):
         concrete = [loc]
         if loc.startswith("provider:"):
@@ -351,7 +395,7 @@ def check_run_allowed(project: Dict[str, Any], target: Dict[str, Any],
         for dest in concrete:
             if not url_allowed(dest, roe):
                 return f"'{loc}' is excluded or outside the project's allowed targets."
-            destination_error = resolved_destination_reason(dest, roe)
+            destination_error = resolved_destination_reason(dest, roe, airgap=airgap)
             if destination_error:
                 return destination_error
     return None

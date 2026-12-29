@@ -1,6 +1,7 @@
 import React from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import Reports from './Reports';
+import { downloadText } from '../components/audit/common';
 import { getReport, getRun, getRuns, getRoles, getTargets, downloadReportFile } from '../services/api';
 import { clickElement, elementWithText, mountPage } from './pageTestUtils';
 
@@ -17,6 +18,7 @@ jest.mock('../services/api', () => ({
 jest.mock('../components/audit/common', () => ({
   ...jest.requireActual('../components/audit/common'),
   ProjectPicker: () => null,
+  downloadText: jest.fn(),
 }));
 
 const runOne = {
@@ -64,6 +66,20 @@ beforeEach(() => {
   getRoles.mockReset().mockResolvedValue({ roles: {} });
   getTargets.mockReset().mockResolvedValue([]);
   downloadReportFile.mockReset();
+});
+
+test('exports the selected scan as a JSON CycloneDX 1.7 AI BOM without using the writer', async () => {
+  mockRunResolution();
+  const page = await renderReports();
+  const content = { bomFormat: 'CycloneDX', specVersion: '1.7' };
+  getReport.mockResolvedValueOnce({ content, filename: 'example.cdx.json' });
+  await clickElement(elementWithText(page.container, 'button', 'Export'));
+  await clickElement(elementWithText(document.body, 'button', 'AI BOM · CycloneDX 1.7'));
+  expect(getReport).toHaveBeenLastCalledWith(expect.objectContaining({
+    project_id: 'project-b', run_id: 'run-one', format: 'cyclonedx', ai: undefined,
+  }));
+  expect(downloadText).toHaveBeenCalledWith('example.cdx.json', content, 'application/vnd.cyclonedx+json');
+  await page.unmount();
 });
 
 test('deep links resolve and select the exact project before preview, then react to query changes', async () => {

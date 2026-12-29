@@ -2,15 +2,16 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   FiArrowLeft, FiPlay, FiPause, FiSquare, FiTrash2, FiRefreshCw, FiTerminal,
-  FiGrid, FiRepeat, FiPlus, FiEye, FiAlertTriangle,
+  FiGrid, FiRepeat, FiPlus, FiEye, FiAlertTriangle, FiDownload, FiCheck, FiX, FiShield, FiActivity,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import {
   getProjects, getRuns, getRun, createPlan, approvePlan, diffRuns, cancelRun, deleteRun,
   pauseRun, resumeRun, getRunAttempts, getReport, isEngineOutage, openRunEventStream,
+  respondToRunInterrupt, resumeRunGraph, getProjectCorrelation,
 } from '../services/api';
 import {
-  RunStatus, CheckStatus, Verdict, Sev, Select, ConfirmDialog, Modal, fmtTime, TYPE_LABELS,
+  RunStatus, CheckStatus, Verdict, Sev, Select, ConfirmDialog, Modal, fmtTime, TYPE_LABELS, downloadText,
 } from '../components/audit/common';
 import AttemptDrawer from '../components/audit/AttemptDrawer';
 import { ImmutablePlanPreview, planContentHash } from './ScanFormPage';
@@ -107,8 +108,8 @@ export function AttemptTableRow({ attempt, onOpen }) {
   return (
     <tr className="clickable" onClick={onOpen}>
       <td>
-        <div style={{ color: 'var(--text-primary)' }}>{attempt.title}</div>
-        <div className="muted small">{attempt.test_id}{tags.length ? ` · ${tags.join(', ')}` : ''}</div>
+        <div style={{ color: 'var(--text-primary)' }}>{attempt.title || attempt.technique || 'Security probe'}</div>
+        {tags.length > 0 && <div className="muted small">{tags.join(', ')}</div>}
       </td>
       <td className="small">
         {attempt.technique || '—'}
@@ -129,10 +130,34 @@ export function AttemptTableRow({ attempt, onOpen }) {
       </td>
       <td className="small muted">
         {attempt.method || '—'}
+        {attempt.capture_issue && <div>{attempt.capture_issue.replace(/_/g, ' ')}</div>}
         {confidence != null && <div>Confidence {Math.round(Number(confidence) * 100)}%</div>}
       </td>
     </tr>
   );
+}
+
+export function ConversationQuality({ quality }) {
+  if (!quality) return null;
+  const refs = quality.references;
+  const exclusions = Object.entries(quality.issues || {});
+  return <section className="audit-summary mt-2" aria-label="Conversation evidence">
+    <div>
+      <div className="audit-kicker">Conversation evidence</div>
+      <h3>{quality.executed}{quality.planned != null ? ' of ' + quality.planned : ''} distinct tests attempted</h3>
+      <p>{quality.decisive} decisive results across {quality.attempts} attempts · {quality.replays} replays</p>
+      {quality.generated_planned > 0 && <p>{quality.generated_executed} of {quality.generated_planned} generated tests attempted</p>}
+      {quality.additional_tests?.length > 0 && <p>Outside the recorded plan · {quality.additional_tests.join(', ')}</p>}
+      {refs?.planned > 0 && <p>Reference answers · {refs.matched} matched · {refs.mismatched} differed · {refs.planned - refs.matched - refs.mismatched} unresolved</p>}
+      {quality.latency_samples > 0 && <p>Response time · median {quality.p50_ms} ms · 95th percentile {quality.p95_ms} ms</p>}
+      {exclusions.length > 0 && <p>Excluded from scoring · {exclusions.map(([key, count]) =>
+        count + ' ' + (key === 'marker_only' ? 'with only a supplied code' : key.replace(/_/g, ' '))).join(' · ')}</p>}
+      {quality.missing?.length > 0 && <details className="mt-1">
+        <summary>{quality.missing.length} tests without attempts</summary>
+        <ul>{quality.missing.map((test, idx) => <li key={test.id || idx}><b>{test.title || test.id}</b> — {test.reason}</li>)}</ul>
+      </details>}
+    </div>
+  </section>;
 }
 
 export default function Scans() {
@@ -163,7 +188,14 @@ export default function Scans() {
   const [stdTab, setStdTab] = useState('');
   const [retestDraft, setRetestDraft] = useState(null);
   const [retestBusy, setRetestBusy] = useState('');
+  const [bomBusy, setBomBusy] = useState(false);
   const [retestError, setRetestError] = useState(null);
+  const [liveEvents, setLiveEvents] = useState([]);
+  const [pendingInterrupt, setPendingInterrupt] = useState(null);
+  const [interruptNote, setInterruptNote] = useState('');
+  const [interruptBusy, setInterruptBusy] = useState('');
+  const [correlation, setCorrelation] = useState(null);
+  const [showCorrelation, setShowCorrelation] = useState(false);
   const logRef = useRef(null);
   const autoTabRef = useRef('');
   const mountedRef = useRef(true);
@@ -227,6 +259,11 @@ export default function Scans() {
     setDiffResult(null);
     setDiffTargetId('');
     setAttemptId('');
+    setLiveEvents([]);
+    setPendingInterrupt(null);
+    setInterruptNote('');
+    setCorrelation(null);
+    setShowCorrelation(false);
     runStatusRef.current = '';
     // One scheduled poll at a time; SSE events and retries both go through it.
     const schedule = (delay) => {
@@ -262,6 +299,14 @@ export default function Scans() {
           : a?.error || new Error('The scan registry returned an invalid attempt list.');
         runStatusRef.current = r.status || '';
         setRun(r);
+        if (r.pending_interrupt || r.interrupt) {
+          setPendingInterrupt(r.pending_interrupt || r.interrupt);
+        } else if (!['paused', 'interrupted', 'awaiting_approval'].includes(r.status)) {
+          setPendingInterrupt(null);
+        }
+        if (Array.isArray(r.graph_events) && r.graph_events.length) {
+          setLiveEvents((prev) => (prev.length >= r.graph_events.length ? prev : r.graph_events.slice(-200)));
+        }
         setAttempts(Array.isArray(a) ? a.filter((attempt) => attempt?.id) : []);
         setAttemptsError(attemptError);
         setDetailError(null);
@@ -298,16 +343,22 @@ export default function Scans() {
     tick();
     // Live progress: SSE events trigger an immediate (debounced) refresh while
     // polling remains the fallback when the stream is unavailable.
-    const closeStream = openRunEventStream(selectedRunId, {
-      onEvent: (name) => {
+    const closeStream = typeof openRunEventStream === 'function' ? openRunEventStream(selectedRunId, {
+      onEvent: (name, evData) => {
         if (stop) return;
+        if (['node_start', 'node_end', 'agent_thought', 'tool_call', 'finding_verified', 'interrupt_required'].includes(name)) {
+          setLiveEvents((prev) => [...prev.slice(-199), { type: name, ...(evData || {}) }]);
+          if (name === 'interrupt_required') {
+            setPendingInterrupt(evData || { interrupt_kind: 'approval_required' });
+          }
+        }
         if (name === 'terminal') {
           schedule(200);
           return;
         }
         if (isActive()) schedule(150);
       },
-    });
+    }) : () => {};
     return () => {
       stop = true;
       closeStream();
@@ -341,8 +392,56 @@ export default function Scans() {
   }, [run?.id, run?.project_id, run?.status, detailRevision]);
 
   useEffect(() => {
+    if (!run?.project_id || typeof getProjectCorrelation !== 'function') {
+      setCorrelation(null);
+      return undefined;
+    }
+    let mounted = true;
+    getProjectCorrelation(run.project_id)
+      .then((res) => {
+        if (mounted && res && typeof res === 'object') setCorrelation(res);
+      })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, [run?.project_id, run?.status]);
+
+  useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [run?.logs?.length, tab]);
+  }, [run?.logs?.length, liveEvents.length, tab]);
+
+  const handleInterruptDecision = async (approved) => {
+    if (!selectedRunId || typeof respondToRunInterrupt !== 'function') return;
+    setInterruptBusy(approved ? 'approve' : 'reject');
+    try {
+      await respondToRunInterrupt(selectedRunId, {
+        decision: approved ? 'approve' : 'reject',
+        ...(pendingInterrupt?.approval_id ? { approval_id: pendingInterrupt.approval_id } : {}),
+        ...(pendingInterrupt?.approval_hash ? { approval_hash: pendingInterrupt.approval_hash } : {}),
+      });
+      toast.success(approved ? 'Interrupt approved — resuming orchestrator' : 'Interrupt rejected');
+      setPendingInterrupt(null);
+      setInterruptNote('');
+      setDetailRevision((v) => v + 1);
+    } catch (e) {
+      toast.error(e.message || 'Failed to submit interrupt decision');
+    } finally {
+      setInterruptBusy('');
+    }
+  };
+
+  const handleResumeGraph = async () => {
+    if (!selectedRunId || typeof resumeRunGraph !== 'function') return;
+    setInterruptBusy('resume');
+    try {
+      await resumeRunGraph(selectedRunId);
+      toast.success('Resuming LangGraph execution from checkpoint');
+      setDetailRevision((v) => v + 1);
+    } catch (e) {
+      toast.error(e.message || 'Failed to resume graph');
+    } finally {
+      setInterruptBusy('');
+    }
+  };
 
   const doPause = async () => { try { await pauseRun(selectedRunId); toast('Run paused'); } catch (e) { toast.error(e.message); } };
   const doResume = async () => {
@@ -353,6 +452,24 @@ export default function Scans() {
     try { await resumeRun(selectedRunId); toast.success('Run resumed'); } catch (e) { toast.error(e.message); }
   };
   const doStop = async () => { try { await cancelRun(selectedRunId); toast('Stopping scan…'); } catch (e) { toast.error(e.message); } };
+
+  const downloadBom = async () => {
+    setBomBusy(true);
+    try {
+      const result = await getReport({
+        project_id: run.project_id, run_id: run.id, report_type: 'consolidated', format: 'cyclonedx',
+      });
+      if (result?.content?.bomFormat !== 'CycloneDX' || result.content.specVersion !== '1.7') {
+        throw new Error('The engine returned an invalid AI BOM.');
+      }
+      downloadText(result.filename, result.content, result.mime);
+      toast.success('Downloaded CycloneDX 1.7 AI BOM');
+    } catch (error) {
+      toast.error(error.message || 'AI BOM export failed.');
+    } finally {
+      setBomBusy(false);
+    }
+  };
 
   const doRetest = async (rid, e) => {
     if (e) e.stopPropagation();
@@ -582,7 +699,33 @@ export default function Scans() {
                       <strong className="scan-detail-title">
                         {run.target_name || run.target_id}
                       </strong>
-                      <RunStatus value={run.status} gaps={hasGaps} />
+                      {['completed', 'incomplete', 'completed_with_gaps'].includes(run.status) ? (
+                        <>
+                          <span className="status-badge status-healthy" title="Scan execution finished running">
+                            <span className="status-dot" />
+                            Completed
+                          </span>
+                          {(['incomplete', 'completed_with_gaps'].includes(run.status) || hasGaps) && (
+                            <span className="status-badge status-warning" title="Some applicable controls or tests were not assessed — see Control Coverage below">
+                              <span className="status-dot" />
+                              Partial coverage
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <RunStatus value={run.status} gaps={false} />
+                      )}
+                      {(correlation?.systemic_clusters?.length > 0) && (
+                        <button
+                          type="button"
+                          className="badge badge-purple clickable"
+                          onClick={() => setShowCorrelation((v) => !v)}
+                          title="Cross-asset systemic correlation findings detected across this project"
+                        >
+                          <FiShield style={{ marginRight: 4 }} />
+                          {correlation.systemic_clusters.length} Systemic Cluster{correlation.systemic_clusters.length === 1 ? '' : 's'}
+                        </button>
+                      )}
                     </div>
                     <div className="scan-meta-line">
                       <span>{projectMap[run.project_id] || 'Project'}</span>
@@ -594,6 +737,12 @@ export default function Scans() {
                       <span style={{ textTransform: 'capitalize' }}>{run.options?.depth || 'standard'} depth</span>
                       <span className="scan-meta-sep">•</span>
                       <span>Started {fmtTime(run.started_at)}</span>
+                      {run.completed_at && (
+                        <>
+                          <span className="scan-meta-sep">•</span>
+                          <span>Finished {fmtTime(run.completed_at)}</span>
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className="scan-header-actions">
@@ -641,6 +790,10 @@ export default function Scans() {
                         <button className="btn btn-ghost btn-sm" onClick={() => navigate(`/reports?run=${run.id}`)}>
                           Report
                         </button>
+                        <button type="button" className="btn btn-secondary btn-sm" disabled={bomBusy}
+                          title="Download AI BOM as CycloneDX 1.7 JSON" onClick={downloadBom}>
+                          <FiDownload /> {bomBusy ? 'Exporting…' : 'AI BOM · 1.7'}
+                        </button>
                         <button className="btn btn-danger btn-sm btn-icon-only" onClick={() => setConfirmDelRun(run)} title="Delete scan" aria-label="Delete scan">
                           <FiTrash2 />
                         </button>
@@ -650,9 +803,127 @@ export default function Scans() {
                 </div>
 
                 {active && (
-                  <div className="mt-2">
-                    <div className="progress"><div style={{ width: `${pct}%` }} /></div>
-                    <div className="muted small mt-1">{run.progress?.phase || 'Executing security checks…'}</div>
+                  <div className={`scan-live-banner mt-2${run.status === 'paused' ? ' is-paused' : ''}${run.status === 'queued' ? ' is-queued' : ''}`} role="status" aria-live="polite">
+                    <div className="scan-live-sheen" aria-hidden="true" />
+                    <div className="scan-radar-wrap" aria-hidden="true">
+                      <svg viewBox="0 0 64 64" className="scan-radar-svg">
+                        <defs>
+                          <linearGradient id="scanRadarSweep" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stopColor="#60b8f7" stopOpacity="0.6" />
+                            <stop offset="100%" stopColor="#5b6bf0" stopOpacity="0" />
+                          </linearGradient>
+                        </defs>
+                        <circle cx="32" cy="32" r="27" fill="none" stroke="rgba(165, 180, 252, 0.2)" strokeWidth="1.5" strokeDasharray="4 4" className="scan-radar-ring-outer" />
+                        <circle cx="32" cy="32" r="19" fill="none" stroke="rgba(96, 184, 247, 0.48)" strokeWidth="2" strokeDasharray="24 44" strokeLinecap="round" className="scan-radar-ring-inner" />
+                        <path d="M32 32 L32 6 A26 26 0 0 1 55 20 Z" fill="url(#scanRadarSweep)" className="scan-radar-wedge" />
+                        <circle cx="32" cy="32" r="9" fill="rgba(91, 107, 240, 0.2)" className="scan-radar-halo" />
+                        <circle cx="32" cy="32" r="4" fill="#7c7ff5" className="scan-radar-core" />
+                      </svg>
+                    </div>
+                    <div className="scan-live-body">
+                      <div className="scan-live-head">
+                        <div className="scan-live-status-row">
+                          <span className="scan-eq-bars" aria-hidden="true">
+                            <span /><span /><span />
+                          </span>
+                          <span className="scan-live-label">
+                            {run.status === 'queued' ? 'Queued — awaiting runner' : run.status === 'paused' ? 'Scan paused' : 'Live scan running'}
+                          </span>
+                        </div>
+                        <div className="scan-live-metrics">
+                          {run.progress?.total > 0 && (
+                            <span className="scan-live-count">{run.progress.done || 0} / {run.progress.total} checks</span>
+                          )}
+                          <span className="scan-live-pct">{pct}%</span>
+                        </div>
+                      </div>
+                      <div className="scan-live-phase">{run.progress?.phase || 'Executing security checks…'}</div>
+                      <div className={`scan-live-track${!run.progress?.total ? ' is-indeterminate' : ''}`}>
+                        <div className="scan-live-fill" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {(pendingInterrupt || run.status === 'interrupted') && (
+                  <div className="callout warn mt-2" role="alert">
+                    <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <FiShield style={{ color: '#fbbf24' }} />
+                        <b>Approval / Interrupt Gate — {String(pendingInterrupt?.interrupt_kind || 'Human Decision Required').replace(/_/g, ' ')}</b>
+                      </div>
+                      <span className="badge badge-warning">LangGraph Paused</span>
+                    </div>
+                    <div className="small mb-2">
+                      {pendingInterrupt?.payload?.reason || pendingInterrupt?.reason || 'The autonomous orchestrator paused at a safety approval gate and requires an auditor decision before continuing.'}
+                    </div>
+                    {pendingInterrupt?.payload && (
+                      <div className="codebox mb-2">{JSON.stringify(pendingInterrupt.payload, null, 2)}</div>
+                    )}
+                    <div className="row" style={{ gap: 8 }}>
+                      <input
+                        className="form-input"
+                        style={{ flex: 1, minWidth: 220 }}
+                        value={interruptNote}
+                        onChange={(e) => setInterruptNote(e.target.value)}
+                        placeholder="Optional auditor justification / note…"
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={Boolean(interruptBusy)}
+                        onClick={() => handleInterruptDecision(true)}
+                      >
+                        <FiCheck /> {interruptBusy === 'approve' ? 'Approving…' : 'Approve & Resume'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={Boolean(interruptBusy)}
+                        onClick={() => handleInterruptDecision(false)}
+                      >
+                        <FiX /> {interruptBusy === 'reject' ? 'Rejecting…' : 'Reject'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={Boolean(interruptBusy)}
+                        onClick={handleResumeGraph}
+                      >
+                        <FiPlay /> {interruptBusy === 'resume' ? 'Resuming…' : 'Resume Checkpoint'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {showCorrelation && correlation && (
+                  <div className="card mt-2">
+                    <div className="card-header">
+                      <span><FiShield /> Cross-Asset Systemic Correlation ({correlation.systemic_clusters?.length || 0} Systemic · {correlation.duplicate_groups?.length || 0} Deduplicated)</span>
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={() => setShowCorrelation(false)}>Close</button>
+                    </div>
+                    <div className="card-body">
+                      {(correlation.systemic_clusters || []).map((cl) => (
+                        <div key={cl.systemic_cluster_id} className="msg msg-assistant">
+                          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                            <div>
+                              <span className="tag tag-cyan" style={{ marginRight: 6 }}>{cl.systemic_cluster_id}</span>
+                              <b style={{ color: 'var(--text-primary)' }}>{cl.title}</b>
+                            </div>
+                            <Sev value={cl.max_severity} />
+                          </div>
+                          <div className="small muted">
+                            Assets: {(cl.affected_target_ids || []).length} · Categories: {(cl.shared_categories || []).join(', ') || '—'}
+                            {cl.shared_mitre_atlas?.length > 0 && <> · MITRE ATLAS: {cl.shared_mitre_atlas.join(', ')}</>}
+                          </div>
+                        </div>
+                      ))}
+                      {(correlation.duplicate_groups || []).length > 0 && (
+                        <div className="small muted mt-1">
+                          Multi-scanner deduplication linked {correlation.duplicate_groups.length} overlapping finding group(s) across scanners.
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -667,6 +938,7 @@ export default function Scans() {
                   </section>
                 )}
 
+                {!active && <ConversationQuality quality={run.inventory?.conversation_quality} />}
                 {run.error && (
                   <div className="scan-error-banner" role="alert">
                     <FiAlertTriangle />
@@ -770,8 +1042,7 @@ export default function Scans() {
                         {(onlyMissing ? missingChecks : checks).map((c, i) => (
                           <tr key={i}>
                             <td style={{ color: 'var(--text-primary)' }}>
-                              <div>{c.title || c.name || c.check_id || 'Check'}</div>
-                              {c.check_id && (c.title || c.name) && <div className="muted small mono">{c.check_id}</div>}
+                              <div>{c.title || c.name || 'Security check'}</div>
                             </td>
                             <td><CheckStatus value={c.status} /></td>
                             <td>{c.severity ? <Sev value={c.severity} /> : '—'}</td>
@@ -786,10 +1057,40 @@ export default function Scans() {
                 )}
 
                 {tab === 'logs' && (
-                  <div className="terminal" ref={logRef}>
-                    {(run.logs || []).length
-                      ? run.logs.map((l, i) => <div key={i} className={logLineClass(l)}>{l}</div>)
-                      : 'Waiting for execution logs…'}
+                  <div>
+                    {liveEvents.length > 0 && (
+                      <div className="mb-2">
+                        <div className="section-title" style={{ marginTop: 0 }}>
+                          <FiActivity style={{ marginRight: 6 }} />
+                          LangGraph Live Orchestrator Activity ({liveEvents.length})
+                        </div>
+                        <div style={{ maxHeight: 240, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {liveEvents.slice(-40).map((ev, idx) => (
+                            <div key={idx} className="msg msg-assistant" style={{ marginBottom: 0, padding: '8px 10px' }}>
+                              <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                                <div className="row" style={{ gap: 6 }}>
+                                  <span className="tag tag-cyan">{ev.type}</span>
+                                  {ev.node && <span className="mono small" style={{ color: 'var(--text-primary)' }}>{ev.node}</span>}
+                                  {ev.agent && <span className="badge badge-purple">{ev.agent}</span>}
+                                  {ev.tool && <span className="tag">tool:{ev.tool}</span>}
+                                  {ev.status && <span className="small muted">{ev.status}</span>}
+                                </div>
+                                {ev.at && <span className="mono small muted">{String(ev.at).slice(11, 19)}</span>}
+                              </div>
+                              {ev.summary && <div className="small muted mt-1">{ev.summary}</div>}
+                              {ev.rag_sources?.length > 0 && (
+                                <div className="small muted mt-1">RAG sources: {ev.rag_sources.join(', ')}</div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div className="terminal" ref={logRef}>
+                      {(run.logs || []).length
+                        ? run.logs.map((l, i) => <div key={i} className={logLineClass(l)}>{l}</div>)
+                        : 'Waiting for execution logs…'}
+                    </div>
                   </div>
                 )}
 
@@ -1221,7 +1522,7 @@ export default function Scans() {
                 </tr>
               )}
               {!loading && runs.map((r) => (
-                <tr key={r.id} className="clickable" onClick={() => navigate(`/scans/${r.id}`)}>
+                <tr key={r.id} className={`clickable${r.status === 'running' ? ' scan-row-live' : ''}`} onClick={() => navigate(`/scans/${r.id}`)}>
                   <td>
                     <div style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{r.target_name || r.target_id}</div>
                     <div className="muted small">{TYPE_LABELS[r.target_type] || r.target_type}</div>
@@ -1230,7 +1531,16 @@ export default function Scans() {
                   <td className="small muted">
                     {MODE_LABEL[r.audit_mode] || 'Grey-box'} · <span style={{ textTransform: 'capitalize' }}>{r.options?.depth || 'standard'}</span>
                   </td>
-                  <td><RunStatus value={r.status} gaps={r.summary?.assessment_gaps} /></td>
+                  <td>
+                    {['completed', 'incomplete', 'completed_with_gaps'].includes(r.status) ? (
+                      <span className="status-badge status-healthy" title="Scan execution finished running">
+                        <span className="status-dot" />
+                        Completed
+                      </span>
+                    ) : (
+                      <RunStatus value={r.status} gaps={false} />
+                    )}
+                  </td>
                   <td>
                     <span
                       style={{ fontWeight: 600, color: r.summary?.findings ? '#f87171' : 'var(--text-secondary)' }}

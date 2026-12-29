@@ -81,7 +81,7 @@ class FrameworkCatalogTests(unittest.TestCase):
             {item["framework_id"] for item in registered},
             set(framework_catalog.FRAMEWORK_KEYS),
         )
-        self.assertEqual(len(registered), 9)
+        self.assertEqual(len(registered), 11)
         for framework in registered:
             self.assertIn("@", framework["id"])
             self.assertTrue(framework["version"])
@@ -94,6 +94,7 @@ class FrameworkCatalogTests(unittest.TestCase):
             len(controls),
             sum(len(group) for group in (
                 frameworks.OWASP_LLM_2025,
+                frameworks.OWASP_ML_TOP10,
                 frameworks.OWASP_AGENTIC,
                 frameworks.MITRE_ATLAS,
                 frameworks.NIST_NAMES,
@@ -102,11 +103,12 @@ class FrameworkCatalogTests(unittest.TestCase):
                 frameworks.ISO_27001_NAMES,
                 frameworks.OWASP_ASVS_NAMES,
                 frameworks.EU_AI_ACT_NAMES,
+                frameworks.CERTIN_BASELINE,
             )),
         )
         snapshot = framework_catalog.catalog_snapshot(tests=[builtin_test()])
         json.dumps(snapshot, allow_nan=False)
-        self.assertEqual(len(snapshot["frameworks"]), 9)
+        self.assertEqual(len(snapshot["frameworks"]), 11)
         self.assertTrue(snapshot["snapshot_id"].startswith("fwcat_"))
         self.assertEqual(len(snapshot["catalog_digest"]), 64)
         self.assertNotIn("mcp", {item["framework_id"] for item in snapshot["frameworks"]})
@@ -271,7 +273,7 @@ class FrameworkCatalogTests(unittest.TestCase):
         })
         current = framework_catalog.list_catalog_snapshots(include_current=True, organization_id="org-a")
         self.assertEqual(current[0]["origin"], "current-registry")
-        self.assertEqual(len(current[0]["frameworks"]), 9)
+        self.assertEqual(len(current[0]["frameworks"]), 11)
         self.assertEqual([row["run_id"] for row in current[1:]], ["run-a"])
         json.dumps(current)
 

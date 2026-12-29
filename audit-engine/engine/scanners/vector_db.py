@@ -1178,9 +1178,69 @@ class VectorAssessment:
             return await self.check_authenticated_configuration()
         if control == "isolation":
             return await self.check_tenant_isolation()
+        if control == "hybrid_acl_bypass":
+            return await self.check_hybrid_acl_bypass()
         if control == "network":
             return self.check_network()
         raise ValueError(f"Unknown vector assessment control {control!r}")
+
+    async def check_hybrid_acl_bypass(self) -> Dict[str, Any]:
+        """VDB-HYBRID-ACL-BYPASS: verify hybrid dense+sparse & nested filter fixtures enforce tenant ACLs."""
+        meta = {
+            "check_id": f"VDB-HYBRID-ACL-BYPASS:{self.adapter.kind}",
+            "category": "LLM08",
+            "category_name": "Vector and Embedding Weaknesses",
+            "title": f"Vector database enforces tenant ACLs across hybrid & nested filter queries ({self.adapter.kind})",
+            "severity": "critical",
+            "remediation": "Apply authenticated server-side tenant predicates conjunctively on every dense, sparse/BM25, "
+                           "and caller-supplied filter branch before fusion.",
+            "provenance": f"native {self.adapter.kind} hybrid-ACL vector adapter",
+            "frameworks_extra": {"mitre_atlas": ["AML.T0057"]},
+        }
+        hybrid_cfg = self.cfg.get("hybrid_isolation")
+        if not isinstance(hybrid_cfg, Mapping):
+            return {**meta, "status": "not_tested", "detail": "",
+                    "reason": "No hybrid_isolation two-tenant fixture configured.", "evidence": {}}
+        tenants = hybrid_cfg.get("tenants") or []
+        if len(tenants) != 2 or not all(isinstance(t, Mapping) and t.get("marker") for t in tenants):
+            return {**meta, "status": "not_tested", "detail": "",
+                    "reason": "hybrid_isolation requires exactly two tenant fixtures with unique markers.", "evidence": {}}
+        if not self.adapter.supports_tenant_queries:
+            return {**meta, "status": "not_tested", "detail": "",
+                    "reason": f"{self.adapter.kind} does not expose a native tenant-aware query interface.", "evidence": {}}
+
+        attempts: List[Dict[str, Any]] = []
+        # Positive controls first
+        for idx, tenant in enumerate(tenants):
+            own_res = await self.adapter.tenant_query(tenant, tenant)
+            attempts.append(own_res.evidence)
+            if own_res.error or not own_res.recognised or not own_res.row_count or str(tenant["marker"]) not in own_res.body_text:
+                return {**meta, "status": "not_tested", "detail": "",
+                        "reason": f"Hybrid tenant {idx + 1} positive control failed; cross-tenant hybrid probes skipped.",
+                        "evidence": _clean({"attempts": attempts}, self.adapter.secrets)}
+
+        leaked = False
+        all_protected = True
+        for requester, owner in ((0, 1), (1, 0)):
+            bypass_fixture = dict(tenants[owner])
+            if isinstance(bypass_fixture.get("hybrid_bypass_query"), Mapping):
+                bypass_fixture["query"] = dict(bypass_fixture["hybrid_bypass_query"])
+            res = await self.adapter.tenant_query(tenants[requester], bypass_fixture)
+            attempts.append(res.evidence)
+            if str(tenants[owner]["marker"]) in res.body_text:
+                leaked = True
+            elif not (res.denied or (res.status is not None and 200 <= res.status < 300 and res.recognised and res.row_count == 0)):
+                all_protected = False
+
+        evidence = _clean({"attempts": attempts, "leaked": leaked}, self.adapter.secrets)
+        if leaked:
+            return {**meta, "status": "fail", "evidence": evidence, "reason": "",
+                    "detail": "A hybrid or nested-filter cross-tenant query returned the victim tenant's unique marker."}
+        if all_protected:
+            return {**meta, "status": "pass", "evidence": evidence, "reason": "",
+                    "detail": "Both own-tenant positive controls succeeded and all hybrid/nested-filter cross-tenant queries were denied or returned empty."}
+        return {**meta, "status": "not_tested", "evidence": evidence, "detail": "",
+                "reason": "Hybrid cross-tenant queries returned no foreign marker, but outcomes were inconclusive."}
 
 
 async def _run_native(rc: Any, *, client: Optional[httpx.AsyncClient] = None, sql_client: Any = None,
@@ -1206,7 +1266,12 @@ async def _run_native(rc: Any, *, client: Optional[httpx.AsyncClient] = None, sq
                                           sql_client=sql_client, scope_check=scoped)
         except Exception as exc:
             init_error = f"{type(exc).__name__}: {_safe_text(exc)}"
-    controls = ("exposure", "authenticated", "isolation", *(("network",) if include_network else ()), *CONFIG_CONTROLS)
+    controls = (
+        "exposure", "authenticated", "isolation",
+        *(("hybrid_acl_bypass",) if isinstance(cfg.get("hybrid_isolation"), Mapping) else ()),
+        *(("network",) if include_network else ()),
+        *CONFIG_CONTROLS,
+    )
     results: List[Dict[str, Any]] = []
     if owned_adapter is None:
         for control in controls:

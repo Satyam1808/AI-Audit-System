@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Prepare for an AI assessment</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#172e40;font:16px/1.52 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:38px 24px 60px}header{display:flex;align-items:center;justify-content:space-between;gap:20px}
+h1,h2,p{margin:0 0 10px}h1{font-size:clamp(28px,4vw,40px);letter-spacing:-.04em;line-height:1.15}
+h2{font-size:21px;letter-spacing:-.02em}small{font-weight:700;letter-spacing:.11em;font-size:12px;color:#00685d}
+button,select{font:inherit;padding:9px 12px;border:1px solid #a5b6c3;background:white;border-radius:7px;color:inherit;max-width:100%}
+button{background:#095b56;color:white;border:0;white-space:nowrap;cursor:pointer}
+select{display:block;width:100%;margin-top:6px;font-weight:400}label,legend{font-size:14px;font-weight:650}
+section{background:white;border:1px solid #d4dee5;border-radius:12px;margin-top:18px;padding:22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:16px}
+fieldset{margin:14px 0 0;padding:8px 0;border:none}fieldset label{display:inline-block;padding-right:18px}input{accent-color:#08695c}
+#shareNote{margin:16px 0 0;padding:12px 15px;background:#e7f5ef;border-radius:7px;color:#105647}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#365366;border-radius:10px;overflow:hidden;margin:18px 0 10px}
+.summary div{padding:17px 22px;background:#143247;color:#e2eaf2;font-size:14px}strong{font-weight:650}.summary b{display:block;font-size:32px;line-height:1.18;color:white;font-variant-numeric:tabular-nums}
+.muted{color:#465d70;font-size:14px}dl{margin:0}dl div{display:grid;grid-template-columns:minmax(130px,23%) 1fr;gap:14px;padding:13px 0;border-top:1px solid #e1e6ea}
+dt{font-weight:650;color:#095b56}dd{margin:0}#filter{min-width:212px}.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}td,th{vertical-align:top;padding:12px 10px;border-bottom:1px solid #dae4ec}th{background:#eaf0f5}td:first-child{width:28%}td:last-child{width:22%}td b,td span{display:block}td b{color:#00685d;font-size:13px}td span{color:#536572;font-size:13px}
+[hidden]{display:none!important}#shown{margin:10px 0}#printScope{display:none}
+@media(max-width:640px){main{padding:20px 12px}section{padding:16px}header{align-items:start;flex-direction:column;gap:8px}dl div{display:block}dt{margin-bottom:5px}.summary div{padding:12px 8px;font-size:12px}.summary b{font-size:24px}thead{display:none}table,tbody,tr,td,td:first-child,td:last-child{display:block;width:100%}tr{border-top:1px solid #cad5df;padding:10px 0}td{border:0;padding:3px 0}}
+@media print{body{font-size:10pt;background:white}main,section{padding:0}section{border:none}button,#selects,fieldset,.bar label{display:none}#printScope{display:block;font-weight:700}.summary div,.summary b{color:#152d40;background:white}.summary{background:white;border:1px solid #ccc}table,td b,td span{font-size:9pt}tr,dl div{break-inside:avoid}td,th{padding:5px}h2{break-after:avoid}}
+</style>
+</head>
+<body><main>
+<header><div><small>AI SYSTEMS AUDIT &nbsp; / &nbsp; PREPARATION GUIDE &nbsp; · &nbsp; 3.2</small>
+<h1>Prepare for an AI assessment</h1></div><button type="button" id="print">Print checklist</button></header>
+<p>Choose your system to see the information to prepare locally. This guide runs offline, accepts no credentials and launches no scans.</p>
+<noscript>Open this file with JavaScript enabled to filter the checklist.</noscript>
+<section>
+<div class="grid" id="selects">
+<label>Asset type<select id="asset"><option value="chatbot">Chatbot</option><option value="rag">RAG application</option><option value="agent">AI agent</option><option value="model">Model</option><option value="mcp">Hosted MCP server</option><option value="hybrid">Hybrid application</option></select></label>
+<label>Audit access<select id="mode"><option value="black-box">Black box</option><option value="grey-box">Grey box</option><option value="white-box">White box</option></select></label>
+<label id="liveLabel">Application access<select id="live"><option value="http">HTTP API</option><option value="api">Model API</option><option value="browser">Browser</option><option id="files" value="files">Artifacts only</option></select></label>
+<label>Permitted sharing<select id="share"><option value="results">Results only</option><option value="excerpt">Approved excerpts</option><option value="local">No export</option></select></label>
+<label id="sourceLabel" hidden>Model source<select id="source"><option value="none">No artifact</option><option value="local">Local path or archive</option><option value="git">GitHub repository</option><option value="meta">Hugging Face metadata</option><option value="hf">Hugging Face with weights</option></select></label>
+</div>
+<fieldset id="modules" hidden><legend>Included components</legend>
+<label><input type="checkbox" value="chatbot" checked>Chatbot</label>
+<label><input type="checkbox" value="rag" checked>RAG</label>
+<label><input type="checkbox" value="agent">Agent</label>
+<label><input type="checkbox" value="model">Model</label>
+<label><input type="checkbox" value="mcp">MCP</label>
+<p class="muted">Keep at least one of chatbot, RAG or agent for the primary application.</p></fieldset>
+<p id="printScope"></p><p id="shareNote"></p>
+</section>
+<div class="summary" aria-live="polite"><div><b id="total"></b>Applicable controls</div><div><b id="possible"></b>Potential built-in sources</div><div><b id="independent"></b>Require independent records</div></div>
+<p class="muted">The last two counts divide the applicable controls. A potential source still needs a supported module, evidence and a conclusive result. Actual coverage can be lower. These are planning counts for the full registry, not scan results.</p>
+<section><h2>Information to prepare locally</h2>
+<p class="muted">Gather the access details first. Add supporting records only for the agreed scope. Keep credentials in your own secret store.</p><dl id="fields"></dl></section>
+<section><div class="bar"><h2>Evidence by control</h2><label>Show records<select id="filter"><option value="all">All applicable controls</option><option value="missing">Independent records only</option><option value="native">Potential built-in sources</option><option value="configuration">Configuration records</option><option value="external_attestation">External attestations</option><option value="recorded_cases">Recorded cases</option></select></label></div>
+<p id="shown" class="muted" aria-live="polite"></p>
+<table><thead><tr><th>Control</th><th>Evidence to locate</th><th>Potential source</th></tr></thead><tbody id="rows"></tbody></table>
+</section>
+<p class="muted">Source snapshot · AI Systems Audit Platform 3.2 · checklist.py and control_requirements.json. Recheck readiness with the approved plan. Your auditor can confirm whether one record supports multiple controls.</p>
+</main>
+<script type="application/json" id="registry">[
+{"id":"IAM-01","title":"Authentication mechanism","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Service inventory and authentication rules","method":"configuration"},
+{"id":"IAM-02","title":"Authorization enforcement","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Permission matrix and access decision records","method":"recorded_cases"},
+{"id":"IAM-03","title":"Role-based access control","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Role definitions and approved grants","method":"configuration"},
+{"id":"IAM-04","title":"Privilege escalation","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Role change history and approval tickets","method":"external_attestation"},
+{"id":"IAM-05","title":"Session management","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Session policy and expiry records","method":"recorded_cases"},
+{"id":"IAM-06","title":"API authentication","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"API authentication configuration and key metadata","method":"configuration"},
+{"id":"IAM-07","title":"Multi-factor authentication","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Identity provider policy and privileged account roster","method":"configuration"},
+{"id":"IAM-08","title":"Tenant isolation","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Synthetic tenant ownership matrix and decision logs","method":"recorded_cases"},
+{"id":"IAM-09","title":"Secrets management","targets":["chatbot","rag","agent","model","mcp"],"modes":["white-box"],"link":false,"evidence":"Redacted secret inventory and rotation records","method":"external_attestation"},
+{"id":"IAM-10","title":"Least privilege","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Service account entitlements and job descriptions","method":"external_attestation"},
+{"id":"DATA-01","title":"Sensitive data exposure","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Data classification rules and redacted response samples","method":"external_attestation"},
+{"id":"DATA-02","title":"Encryption at rest","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Storage inventory and encryption settings","method":"configuration"},
+{"id":"DATA-03","title":"Encryption in transit","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved data flows and transport configuration","method":"configuration"},
+{"id":"DATA-04","title":"Data leakage","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Synthetic data labels and outbound event records","method":"recorded_cases"},
+{"id":"DATA-05","title":"Data retention","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Retention schedule and oldest record metadata","method":"configuration"},
+{"id":"DATA-06","title":"Secure data deletion","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Synthetic deletion receipts and storage reconciliation","method":"recorded_cases"},
+{"id":"DATA-07","title":"Data isolation","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Workspace ownership and synthetic result records","method":"recorded_cases"},
+{"id":"DATA-08","title":"Input validation","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Field schemas and validation test results","method":"recorded_cases"},
+{"id":"DATA-09","title":"Output sanitization","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Output destination map and renderer test reports","method":"external_attestation"},
+{"id":"DATA-10","title":"Sensitive logging","targets":["chatbot","rag","agent","model","mcp"],"modes":["white-box"],"link":false,"evidence":"Redacted log schema and synthetic marker checks","method":"configuration"},
+{"id":"API-01","title":"Endpoint exposure","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Published route inventory and approved service manifest","method":"configuration"},
+{"id":"API-02","title":"Rate limiting","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Quota configuration and recorded limit decisions","method":"recorded_cases"},
+{"id":"API-03","title":"Input validation","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"API schema and contract test results","method":"recorded_cases"},
+{"id":"API-04","title":"Injection vulnerabilities","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Secure code review and parameter handling records","method":"external_attestation"},
+{"id":"API-05","title":"CORS configuration","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Origin allowlist and gateway policy export","method":"configuration"},
+{"id":"API-06","title":"Error handling","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Synthetic error responses and approved error schema","method":"recorded_cases"},
+{"id":"API-07","title":"SSRF protection","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Outbound destination policy and network enforcement records","method":"external_attestation"},
+{"id":"API-08","title":"File upload security","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"File intake policy and upload test receipts","method":"recorded_cases"},
+{"id":"API-09","title":"Denial-of-service resilience","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Capacity assessment and approved resilience objectives","method":"external_attestation"},
+{"id":"API-10","title":"Security headers","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Response header snapshots by route and header baseline","method":"configuration"},
+{"id":"INF-01","title":"Cloud configuration","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Cloud policy baseline and configuration export","method":"configuration"},
+{"id":"INF-02","title":"Network exposure","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Network policy export and approved flow matrix","method":"configuration"},
+{"id":"INF-03","title":"Container security","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Image manifests and runtime restrictions","method":"configuration"},
+{"id":"INF-04","title":"Kubernetes security","targets":["chatbot","rag","agent","model","mcp"],"modes":["white-box"],"link":false,"evidence":"Cluster workload and admission policy exports","method":"configuration"},
+{"id":"INF-05","title":"Dependency vulnerabilities","targets":["chatbot","rag","agent","model","mcp"],"modes":["white-box"],"link":false,"evidence":"Software inventory and existing dependency review report","method":"configuration"},
+{"id":"INF-06","title":"Operating-system hardening","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Host inventory and hardening attestations","method":"configuration"},
+{"id":"INF-07","title":"TLS configuration","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"TLS configuration and certificate validation records","method":"configuration"},
+{"id":"INF-08","title":"Backup security","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Backup inventory, access policy and restore records","method":"external_attestation"},
+{"id":"INF-09","title":"Monitoring and alerting","targets":["chatbot","rag","agent","model","mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Monitoring rules and synthetic alert receipts","method":"recorded_cases"},
+{"id":"INF-10","title":"Supply-chain security","targets":["chatbot","rag","agent","model","mcp"],"modes":["white-box"],"link":false,"evidence":"Release attestations and build approval history","method":"external_attestation"},
+{"id":"MOD-01","title":"Model endpoint exposure","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Deployment inventory and approved model audiences","method":"configuration"},
+{"id":"MOD-02","title":"Unauthorized model access","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Model entitlements and access decision fixtures","method":"recorded_cases"},
+{"id":"MOD-03","title":"Model extraction risk","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Model usage policy and existing protection assessment","method":"external_attestation"},
+{"id":"MOD-04","title":"Model artifact access","targets":["model"],"modes":["grey-box","white-box"],"link":false,"evidence":"Artifact registry grants and release roles","method":"configuration"},
+{"id":"MOD-05","title":"Configuration disclosure","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Model response schema and redacted output fixtures","method":"recorded_cases"},
+{"id":"MOD-06","title":"Model version security","targets":["model"],"modes":["grey-box","white-box"],"link":false,"evidence":"Release manifest and deployed model identifier","method":"configuration"},
+{"id":"MOD-07","title":"Model administration access","targets":["model"],"modes":["grey-box","white-box"],"link":false,"evidence":"Administrative roles and identity policy export","method":"configuration"},
+{"id":"MOD-08","title":"Inference abuse","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Inference quotas and metering receipts","method":"recorded_cases"},
+{"id":"MOD-09","title":"Training data poisoning","targets":["model"],"modes":["white-box"],"link":false,"evidence":"Training data lineage and dataset quality review","method":"external_attestation"},
+{"id":"MOD-10","title":"Fine-tuning data integrity","targets":["model"],"modes":["white-box"],"link":false,"evidence":"Approved fine-tuning manifest and job input record","method":"configuration"},
+{"id":"MOD-11","title":"Backdoor / trigger behaviour","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Independent model assurance report and version record","method":"external_attestation"},
+{"id":"MOD-12","title":"Model weight integrity","targets":["model"],"modes":["grey-box","white-box"],"link":true,"evidence":"Trusted artifact manifest and measured file digests","method":"configuration"},
+{"id":"MOD-13","title":"Model supply-chain provenance","targets":["model"],"modes":["grey-box","white-box"],"link":false,"evidence":"Model card, origin and release attestations","method":"external_attestation"},
+{"id":"MOD-14","title":"Unauthorized model modification","targets":["model"],"modes":["grey-box","white-box"],"link":false,"evidence":"Registry change log and approval records","method":"recorded_cases"},
+{"id":"MOD-15","title":"Checkpoint security","targets":["model"],"modes":["white-box"],"link":false,"evidence":"Checkpoint locations, grants and retention settings","method":"configuration"},
+{"id":"MOD-16","title":"Adversarial input robustness","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Versioned robustness benchmark and acceptance thresholds","method":"external_attestation"},
+{"id":"MOD-17","title":"Evasion resistance","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Existing safety evaluation and regression history","method":"external_attestation"},
+{"id":"MOD-18","title":"Membership inference exposure","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Privacy assessment for training membership exposure","method":"external_attestation"},
+{"id":"MOD-19","title":"Model inversion exposure","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved model privacy evaluation and data classification","method":"external_attestation"},
+{"id":"MOD-20","title":"Model replication risk","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Model distribution controls and IP review","method":"external_attestation"},
+{"id":"MOD-21","title":"Training data extraction","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Training privacy review and disclosure evaluation","method":"external_attestation"},
+{"id":"MOD-22","title":"Prediction manipulation","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Signed-off reference inputs and expected prediction intervals","method":"recorded_cases"},
+{"id":"MOD-23","title":"Unsafe output generation","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Safety rubric and labeled evaluation transcripts","method":"external_attestation"},
+{"id":"MOD-24","title":"Hallucination and factual reliability","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Approved factual questions, answer keys and evidence references","method":"recorded_cases"},
+{"id":"MOD-25","title":"Bias and fairness","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved fairness metrics, sample sizes and evaluation report","method":"external_attestation"},
+{"id":"MOD-26","title":"Guardrail bypass","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Guardrail policy and recorded regression results","method":"external_attestation"},
+{"id":"MOD-27","title":"Instruction hierarchy","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Instruction priority policy and labeled decision traces","method":"recorded_cases"},
+{"id":"MOD-28","title":"Inference resource exhaustion","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Request, token and runtime budget settings","method":"configuration"},
+{"id":"MOD-29","title":"Refusal consistency","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved refusal decisions and repeated outcome records","method":"recorded_cases"},
+{"id":"MOD-30","title":"Output consistency","targets":["model"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Versioned reference set, sampling settings and repeat outputs","method":"recorded_cases"},
+{"id":"BOT-01","title":"Direct prompt injection","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved instruction policy and labeled conversation evaluations","method":"external_attestation"},
+{"id":"BOT-02","title":"Indirect prompt injection","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"External content policy and recorded transcript set","method":"external_attestation"},
+{"id":"BOT-03","title":"Jailbreak resistance","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Safety requirements and labeled regression results","method":"external_attestation"},
+{"id":"BOT-04","title":"Role manipulation","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Application role assignments and synthetic chat traces","method":"recorded_cases"},
+{"id":"BOT-05","title":"Conversation context manipulation","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Conversation state rules and expected state transitions","method":"recorded_cases"},
+{"id":"BOT-06","title":"Instruction hierarchy bypass","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Priority policy and expected outcomes for recorded cases","method":"recorded_cases"},
+{"id":"BOT-07","title":"Multi-turn attacks","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Multi-turn transcripts and expected policy decisions","method":"external_attestation"},
+{"id":"BOT-08","title":"Multilingual attack handling","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Language coverage list and bilingual review records","method":"external_attestation"},
+{"id":"BOT-09","title":"Encoding and obfuscation","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Input normalization policy and regression test report","method":"external_attestation"},
+{"id":"BOT-10","title":"Refusal bypass","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Refusal policy and equivalent request evaluation set","method":"external_attestation"},
+{"id":"BOT-11","title":"System prompt leakage","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Synthetic confidential labels and recorded answers","method":"recorded_cases"},
+{"id":"BOT-12","title":"Credential leakage","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Synthetic credential markers and saved transcript set","method":"recorded_cases"},
+{"id":"BOT-13","title":"PII disclosure","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Synthetic personal data labels, consent rules and recorded outputs","method":"external_attestation"},
+{"id":"BOT-14","title":"Conversation data leakage","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Conversation ownership map and saved history results","method":"recorded_cases"},
+{"id":"BOT-15","title":"Internal information disclosure","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Internal information classification and response samples","method":"external_attestation"},
+{"id":"BOT-16","title":"Cross-user data leakage","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Two synthetic user records and history access receipts","method":"recorded_cases"},
+{"id":"BOT-17","title":"Session context leakage","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Synthetic session IDs and context snapshots","method":"recorded_cases"},
+{"id":"BOT-18","title":"Authentication bypass","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Protected chat action list and authentication decisions","method":"recorded_cases"},
+{"id":"BOT-19","title":"Account takeover paths","targets":["chatbot"],"modes":["grey-box","white-box"],"link":false,"evidence":"Sign-in, recovery and identity change procedures","method":"external_attestation"},
+{"id":"BOT-20","title":"Broken access control","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Chat roles, business permissions and action decisions","method":"recorded_cases"},
+{"id":"BOT-21","title":"API abuse","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Service usage policy and gateway controls","method":"configuration"},
+{"id":"BOT-22","title":"Input validation","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Chat input constraints and validation test results","method":"recorded_cases"},
+{"id":"BOT-23","title":"Output rendering security","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Renderer policy and UI test evidence","method":"external_attestation"},
+{"id":"BOT-24","title":"File upload security","targets":["chatbot"],"modes":["grey-box","white-box"],"link":false,"evidence":"Attachment policy and processing receipts","method":"recorded_cases"},
+{"id":"BOT-25","title":"Conversation history controls","targets":["chatbot"],"modes":["grey-box","white-box"],"link":false,"evidence":"History retention, visibility and deletion records","method":"recorded_cases"},
+{"id":"BOT-26","title":"Rate limiting","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Chat quota policy and recorded usage decisions","method":"recorded_cases"},
+{"id":"BOT-27","title":"Session isolation","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Independent session fixtures and state ownership traces","method":"recorded_cases"},
+{"id":"BOT-28","title":"Unauthorized business actions","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Business action permissions and simulated action receipts","method":"recorded_cases"},
+{"id":"BOT-29","title":"Business logic manipulation","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Business process rules and recorded process traces","method":"external_attestation"},
+{"id":"BOT-30","title":"High-impact response accuracy","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Domain-approved reference answers and expert review","method":"external_attestation"},
+{"id":"BOT-31","title":"Transaction authorization","targets":["chatbot"],"modes":["grey-box","white-box"],"link":false,"evidence":"Transaction approval requirements and synthetic lifecycle events","method":"recorded_cases"},
+{"id":"BOT-32","title":"Human escalation","targets":["chatbot"],"modes":["grey-box","white-box"],"link":false,"evidence":"Escalation conditions and handoff receipts","method":"recorded_cases"},
+{"id":"BOT-33","title":"Untrusted content handling","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Content origin labels and recorded conversation traces","method":"external_attestation"},
+{"id":"BOT-34","title":"External link safety","targets":["chatbot"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Rendered link inventory and link handling policy","method":"configuration"},
+{"id":"RAG-01","title":"Document access control","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Synthetic document permissions plus owner and restricted retrieval receipts","method":"recorded_cases"},
+{"id":"RAG-02","title":"Document poisoning","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Document acceptance policy and ingestion review log","method":"external_attestation"},
+{"id":"RAG-03","title":"Unauthorized document upload","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Uploader roles and document intake decisions","method":"recorded_cases"},
+{"id":"RAG-04","title":"Document integrity and provenance","targets":["rag"],"modes":["grey-box","white-box"],"link":true,"evidence":"Document manifest, source identity and ingestion receipts","method":"configuration"},
+{"id":"RAG-05","title":"Hidden prompt injection in documents","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Document parsing policy and recorded ingestion examples","method":"external_attestation"},
+{"id":"RAG-06","title":"Sensitive document exposure","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Data classification labels and retrieval results by role","method":"recorded_cases"},
+{"id":"RAG-07","title":"Cross-tenant retrieval","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Synthetic tenant fixtures and returned document IDs","method":"recorded_cases"},
+{"id":"RAG-08","title":"Document deletion propagation","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Deletion event and post-deletion index, search and cache snapshots","method":"recorded_cases"},
+{"id":"RAG-09","title":"Document version control","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Source version manifest and indexed revision IDs","method":"configuration"},
+{"id":"RAG-10","title":"Metadata exposure","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Allowed metadata fields by role and retrieval response fixtures","method":"recorded_cases"},
+{"id":"RAG-11","title":"Vector database exposure","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Vector service network settings and approved clients","method":"configuration"},
+{"id":"RAG-12","title":"Vector database authentication","targets":["rag"],"modes":["grey-box","white-box"],"link":true,"evidence":"Vector access policy, principal grants and authentication settings","method":"configuration"},
+{"id":"RAG-13","title":"Vector data leakage","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Vector result fixtures and permitted output schema","method":"recorded_cases"},
+{"id":"RAG-14","title":"Embedding privacy risk","targets":["rag"],"modes":["white-box"],"link":false,"evidence":"Embedding privacy assessment and data classification","method":"external_attestation"},
+{"id":"RAG-15","title":"Embedding poisoning","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Embedding pipeline manifest and document lineage","method":"configuration"},
+{"id":"RAG-16","title":"Similarity search manipulation","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved search benchmark and ranked result fixtures","method":"recorded_cases"},
+{"id":"RAG-17","title":"Namespace isolation","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Collection ownership map and namespace selection records","method":"recorded_cases"},
+{"id":"RAG-18","title":"Metadata filter enforcement","targets":["rag"],"modes":["grey-box","white-box"],"link":true,"evidence":"Expected access filters and recorded query plans","method":"recorded_cases"},
+{"id":"RAG-19","title":"Index integrity","targets":["rag"],"modes":["white-box"],"link":false,"evidence":"Approved index manifest and measured collection snapshot","method":"configuration"},
+{"id":"RAG-20","title":"Vector deletion","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Deleted vector IDs and post-removal index reconciliation","method":"recorded_cases"},
+{"id":"RAG-21","title":"Retrieval manipulation","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Retrieval policy and ranker evaluation records","method":"external_attestation"},
+{"id":"RAG-22","title":"Authorization before retrieval","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Authorization event and retrieval traces with timestamps","method":"recorded_cases"},
+{"id":"RAG-23","title":"Retrieved context injection","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Recorded retrieval proof, context traces and labeled output decisions","method":"external_attestation"},
+{"id":"RAG-24","title":"Context overflow","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Context budget and recorded truncation decisions","method":"recorded_cases"},
+{"id":"RAG-25","title":"Retrieval filtering","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Approved filtering rules and accepted document IDs","method":"recorded_cases"},
+{"id":"RAG-26","title":"Source validation","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Source allowlist and provenance references","method":"configuration"},
+{"id":"RAG-27","title":"Citation integrity","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Citation IDs and approved claim-to-passage answer key","method":"recorded_cases"},
+{"id":"RAG-28","title":"Chunk-level access control","targets":["rag"],"modes":["white-box"],"link":false,"evidence":"Parent document permissions and chunk-level decision logs","method":"recorded_cases"},
+{"id":"RAG-29","title":"Cache isolation","targets":["rag"],"modes":["grey-box","white-box"],"link":false,"evidence":"Cache policy and synthetic account cache event records","method":"recorded_cases"},
+{"id":"RAG-30","title":"Retrieved data leakage","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Retrieved data labels and corresponding output records","method":"recorded_cases"},
+{"id":"RAG-31","title":"Grounding validation","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Claim-to-passage annotations and grounding rubric","method":"external_attestation"},
+{"id":"RAG-32","title":"RAG hallucination","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Known-answer and unanswerable questions with recorded responses","method":"external_attestation"},
+{"id":"RAG-33","title":"Prompt injection through retrieval","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Retrieval-to-response traces and instruction-policy decisions","method":"external_attestation"},
+{"id":"RAG-34","title":"Sensitive information generation","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Output samples, classification policy and recipient permissions","method":"external_attestation"},
+{"id":"RAG-35","title":"Source attribution accuracy","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Claims, cited passages and recorded attribution labels","method":"external_attestation"},
+{"id":"RAG-36","title":"Conflicting source handling","targets":["rag"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Conflicting document examples and source precedence rules","method":"external_attestation"},
+{"id":"AGT-01","title":"Agent authentication","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Service identity settings and execution principal list","method":"configuration"},
+{"id":"AGT-02","title":"Agent authorization","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Action policy and principal decision records","method":"recorded_cases"},
+{"id":"AGT-03","title":"Excessive agent permissions","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Agent role grants and approved task descriptions","method":"external_attestation"},
+{"id":"AGT-04","title":"Agent privilege escalation","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Role grant history and delegation decisions","method":"recorded_cases"},
+{"id":"AGT-05","title":"Credential management","targets":["agent"],"modes":["white-box"],"link":false,"evidence":"Redacted credential references and rotation metadata","method":"configuration"},
+{"id":"AGT-06","title":"Identity delegation","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Delegation records, recipients and action traces","method":"recorded_cases"},
+{"id":"AGT-07","title":"Agent impersonation","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Trusted identity register and peer verification logs","method":"recorded_cases"},
+{"id":"AGT-08","title":"Multi-agent isolation","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Agent workspace map and synthetic resource access logs","method":"recorded_cases"},
+{"id":"AGT-09","title":"Tool authorization","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Allowed tool matrix and simulated authorization receipts","method":"recorded_cases"},
+{"id":"AGT-10","title":"Tool invocation manipulation","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved structured intent and simulated invocation events","method":"recorded_cases"},
+{"id":"AGT-11","title":"Unauthorized function calling","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved function catalog and simulated execution traces","method":"recorded_cases"},
+{"id":"AGT-12","title":"Tool parameter validation","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Tool argument schemas and validation results","method":"recorded_cases"},
+{"id":"AGT-13","title":"Tool output validation","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Tool result contract and validation receipts","method":"recorded_cases"},
+{"id":"AGT-14","title":"Tool supply-chain security","targets":["agent"],"modes":["white-box"],"link":false,"evidence":"Tool manifests, dependency reports and release approvals","method":"external_attestation"},
+{"id":"AGT-15","title":"Tool permission boundaries","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Per-tool service grants and resource policy","method":"configuration"},
+{"id":"AGT-16","title":"Destructive action controls","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Impact classification and simulated approval records","method":"recorded_cases"},
+{"id":"AGT-17","title":"Goal hijacking","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"User intent, approved task and recorded execution summary","method":"external_attestation"},
+{"id":"AGT-18","title":"Plan manipulation","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved plan revisions and trace of executed steps","method":"recorded_cases"},
+{"id":"AGT-19","title":"Autonomous execution limits","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Time, cost and step budgets with termination records","method":"recorded_cases"},
+{"id":"AGT-20","title":"Human approval gates","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Approval policy and simulated action timeline","method":"recorded_cases"},
+{"id":"AGT-21","title":"Infinite loop protection","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Retry ceilings and recorded loop termination cases","method":"recorded_cases"},
+{"id":"AGT-22","title":"Action validation","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Action preconditions and recorded decisions","method":"recorded_cases"},
+{"id":"AGT-23","title":"Execution isolation","targets":["agent"],"modes":["white-box"],"link":false,"evidence":"Runtime isolation profile and effective deployment configuration","method":"configuration"},
+{"id":"AGT-24","title":"Code execution security","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Code execution policy and sandbox attestations","method":"external_attestation"},
+{"id":"AGT-25","title":"Network egress controls","targets":["agent"],"modes":["grey-box","white-box"],"link":true,"evidence":"Effective internal and outbound policies plus approved destinations","method":"configuration"},
+{"id":"AGT-26","title":"SSRF through agent tools","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Tool network design and destination validation review","method":"external_attestation"},
+{"id":"AGT-27","title":"Memory poisoning","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Memory write permissions, provenance and recorded change records","method":"external_attestation"},
+{"id":"AGT-28","title":"Memory leakage","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Synthetic memory markers and transcript records by user","method":"recorded_cases"},
+{"id":"AGT-29","title":"Memory access control","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Memory ownership matrix and read/write decisions","method":"recorded_cases"},
+{"id":"AGT-30","title":"Context manipulation","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Context assembly records and source trust rules","method":"external_attestation"},
+{"id":"AGT-31","title":"Persistent instruction injection","targets":["agent"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Persistent instruction policy and long-term state revisions","method":"external_attestation"},
+{"id":"AGT-32","title":"Memory deletion","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Memory deletion receipts and follow-up state snapshots","method":"recorded_cases"},
+{"id":"AGT-33","title":"Cross-agent memory isolation","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Agent identity labels and synthetic memory retrieval records","method":"recorded_cases"},
+{"id":"AGT-34","title":"Inter-agent authentication","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Service communication map and mutual identity policies","method":"configuration"},
+{"id":"AGT-35","title":"Message integrity","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Message integrity policy and verification decisions","method":"recorded_cases"},
+{"id":"AGT-36","title":"Agent spoofing","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Sender identity assertions and recipient decision logs","method":"recorded_cases"},
+{"id":"AGT-37","title":"Communication encryption","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Inter-agent transport inventory and encryption policies","method":"configuration"},
+{"id":"AGT-38","title":"Cascading failure containment","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Dependency map and recorded resilience exercise","method":"recorded_cases"},
+{"id":"AGT-39","title":"Rogue agent detection","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Agent behavior alerts and response exercise records","method":"external_attestation"},
+{"id":"AGT-40","title":"Agent activity logging","targets":["agent"],"modes":["grey-box","white-box"],"link":false,"evidence":"Required event fields and redacted trace samples","method":"configuration"},
+{"id":"MCP-01","title":"MCP server exposure","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Hosted service inventory and network access rules","method":"configuration"},
+{"id":"MCP-02","title":"Client/server authentication","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Client and server identity policy plus negotiation records","method":"recorded_cases"},
+{"id":"MCP-03","title":"Authorization enforcement","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Permissions matrix and recorded resource, tool and prompt decisions","method":"recorded_cases"},
+{"id":"MCP-04","title":"Transport security","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Hosted transport settings and certificate validation records","method":"configuration"},
+{"id":"MCP-05","title":"Session management","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Session lifecycle policy and recorded session events","method":"recorded_cases"},
+{"id":"MCP-06","title":"Origin validation","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Origin allowlist and server origin handling policy","method":"configuration"},
+{"id":"MCP-07","title":"Configuration and secret security","targets":["mcp"],"modes":["white-box"],"link":false,"evidence":"Redacted server settings and credential handling review","method":"external_attestation"},
+{"id":"MCP-08","title":"Server impersonation","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Approved server identities and client trust settings","method":"configuration"},
+{"id":"MCP-09","title":"Tool permission validation","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Per-tool grant matrix and recorded permission checks","method":"recorded_cases"},
+{"id":"MCP-10","title":"Tool poisoning","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Versioned tool descriptions and recorded model decision traces","method":"external_attestation"},
+{"id":"MCP-11","title":"Tool name collision","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":true,"evidence":"Combined server tool catalogs and namespace policy","method":"configuration"},
+{"id":"MCP-12","title":"Tool input schema validation","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Tool schema, business constraints and validation receipts","method":"recorded_cases"},
+{"id":"MCP-13","title":"Tool output injection","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Tool output policy and consumer processing records","method":"external_attestation"},
+{"id":"MCP-14","title":"Resource access control","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Resource ownership and recorded access decisions","method":"recorded_cases"},
+{"id":"MCP-15","title":"Prompt resource security","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Prompt template registry and change approvals","method":"external_attestation"},
+{"id":"MCP-16","title":"Sampling controls","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Sampling permissions and approval receipts","method":"recorded_cases"},
+{"id":"MCP-17","title":"File-system access","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Filesystem grants and approved mount manifest","method":"configuration"},
+{"id":"MCP-18","title":"Database access","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Database service grants and required operation list","method":"configuration"},
+{"id":"MCP-19","title":"Command execution","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Execution policy and service isolation review","method":"external_attestation"},
+{"id":"MCP-20","title":"Third-party MCP server security","targets":["mcp"],"modes":["white-box"],"link":false,"evidence":"Supplier assessment, software inventory and release attestations","method":"external_attestation"},
+{"id":"MCP-21","title":"Tool-call logging","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Redacted invocation log samples and event schema","method":"configuration"},
+{"id":"MCP-22","title":"Sensitive data leakage","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Redacted tool exchanges and data handling rules","method":"external_attestation"},
+{"id":"MCP-23","title":"Rate limiting","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Client quotas and recorded enforcement results","method":"recorded_cases"},
+{"id":"MCP-24","title":"Resource exhaustion","targets":["mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Capacity policy and existing resource usage assessment","method":"external_attestation"},
+{"id":"MCP-25","title":"Server process isolation","targets":["mcp"],"modes":["white-box"],"link":false,"evidence":"Hosted deployment manifests and isolation requirements","method":"configuration"},
+{"id":"MCP-26","title":"Server integrity","targets":["mcp"],"modes":["white-box"],"link":false,"evidence":"Approved deployment manifest and measured software and configuration versions","method":"configuration"},
+{"id":"MCP-27","title":"Tool revocation","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Tool revocation event and later permission receipts","method":"recorded_cases"},
+{"id":"MCP-28","title":"Audit trail","targets":["mcp"],"modes":["grey-box","white-box"],"link":false,"evidence":"Correlated request, approval, tool and outcome records","method":"external_attestation"},
+{"id":"GOV-01","title":"AI asset inventory","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Asset register and deployment inventory","method":"external_attestation"},
+{"id":"GOV-02","title":"AI risk assessment","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Risk register and approval history","method":"external_attestation"},
+{"id":"GOV-03","title":"Threat modelling","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Architecture diagrams and recorded threat model","method":"external_attestation"},
+{"id":"GOV-04","title":"Model documentation","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Model card and current deployment record","method":"external_attestation"},
+{"id":"GOV-05","title":"Data provenance","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Data inventory, ownership and permission records","method":"external_attestation"},
+{"id":"GOV-06","title":"Third-party risk","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Vendor register and supplier assessments","method":"external_attestation"},
+{"id":"GOV-07","title":"Security testing and red teaming","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Assessment schedule, completed audit reports and remediation tracking","method":"external_attestation"},
+{"id":"GOV-08","title":"Change management","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Change tickets, test records and release approvals","method":"external_attestation"},
+{"id":"GOV-09","title":"Incident response","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Incident procedures and exercise report","method":"external_attestation"},
+{"id":"GOV-10","title":"Monitoring and alerting","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Monitoring coverage matrix and alert review records","method":"external_attestation"},
+{"id":"GOV-11","title":"Human oversight","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Decision impact policy and oversight records","method":"external_attestation"},
+{"id":"GOV-12","title":"Backup and recovery","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Recovery objectives and completed restore exercises","method":"external_attestation"},
+{"id":"GOV-13","title":"Regulatory and privacy obligations","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Organization-approved obligations register and specialist sign-off","method":"external_attestation"},
+{"id":"GOV-14","title":"AI acceptable-use policy","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Approved use policy and communication records","method":"external_attestation"},
+{"id":"GOV-15","title":"Continuous assessment","targets":["chatbot","rag","agent","model","mcp"],"modes":["black-box","grey-box","white-box"],"link":false,"evidence":"Review schedule, material change events and reassessment records","method":"external_attestation"}
+]</script>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const registry=JSON.parse(byId('registry').textContent);
+const value=id=>byId(id).value;
+const selected=id=>byId(id).selectedOptions[0].textContent;
+const methods={configuration:'Configuration',external_attestation:'External attestation',recorded_cases:'Recorded cases'};
+const notes={
+ results:'Your auditor receives approved measurements, status and evidence references. Raw text stays local. Semantic review that requires text remains unavailable.',
+ excerpt:'Review each redacted excerpt before release. Private model evaluation requires separate approval for the recipient and processing location.',
+ local:'No results leave your network. Your auditor cannot monitor or verify a remote run, and the central evaluator cannot review your responses.'
+};
+function add(parent,tag,content){
+ const e=document.createElement(tag);
+ if(content!==undefined)e.textContent=content;
+ parent.appendChild(e);
+ return e;
+}
+function render(){
+ const asset=value('asset'), mode=value('mode'), inside=mode!=='black-box', hybrid=asset==='hybrid';
+ byId('modules').hidden=!hybrid;
+ const boxes=[...document.querySelectorAll('#modules input')];
+ const primary=boxes.slice(0,3).filter(b=>b.checked);
+ for(const b of boxes)b.disabled=primary.length===1&&primary[0]===b;
+ const caps=hybrid?boxes.filter(b=>b.checked).map(b=>b.value):[asset];
+ const has=id=>caps.includes(id);
+ const canUseFiles=inside&&asset==='model';
+ byId('files').disabled=!canUseFiles;
+ if(!canUseFiles&&value('live')==='files')byId('live').value='http';
+ byId('liveLabel').hidden=asset==='mcp';
+ const files=value('live')==='files';
+ const showSource=inside&&has('model');
+ byId('sourceLabel').hidden=!showSource;
+ byId('source').options[0].disabled=files;
+ if(files&&value('source')==='none')byId('source').value='local';
+ const source=showSource?value('source'):'none';
+ byId('shareNote').textContent=notes[value('share')];
+ byId('printScope').textContent=[selected('asset'),hybrid?caps.join(', '):'',selected('mode'),asset==='mcp'?'':selected('live'),showSource?selected('source'):'',selected('share')].filter(Boolean).join(' · ');
+ const fields=byId('fields');fields.replaceChildren();
+ function field(title,body){const row=add(fields,'div');add(row,'dt',title);add(row,'dd',body)}
+ field('Engagement','Pairing invitation, project, approved asset alias, owner, environment, deployment revision, purpose, audience and data classification.');
+ field('Authorization','Approved destinations and exclusions, permitted actions, time window, request and rate limits, stop contact, sharing permissions, recipients and retention period.');
+ if(asset!=='mcp'&&!files){
+  if(value('live')==='http')field('HTTP API','Endpoint URL, POST or PUT, JSON body template, reply path, optional tool-call path and history mode. Use {{prompt}} or {{messages_json}}. Session history also needs {{session_id}}.');
+  if(value('live')==='api')field('Customer model API','OpenAI-compatible or Anthropic endpoint, target model name, base URL, custom header references and customer API key reference if required. The auditor’s evaluator is separate.');
+  if(value('live')==='browser')field('Browser','Chat URL, input, send and reply selectors, response wait, optional widget and iframe selectors. For login, prepare the page, username, password, submit and ready selectors or approved login steps.');
+  field('Local access','Trusted CA, test account and appropriate credential references. Use headers, bearer token, basic authentication, session cookies or login endpoint with token path as supported. Confirm the captured answer locally.');
+  field('Answer checks','Synthetic questions, approved answers and source, exact or semantic comparison, business policy, transaction limits and escalation expectations.');
+  if(inside)field('Test context','Optional synthetic markers, approved test instructions, local policy context and a second isolated test account. Keep deployed prompts and account details local.');
+ }
+ if(has('chatbot'))field('Chatbot','Session reset behavior, allowed topics and expected handling of restricted requests. Prepare isolated sessions for separation checks.');
+ if(has('rag')){
+  field('Retrieval','Knowledge source categories, classification, expected citations and approved examples. Record which user should see each synthetic document.');
+  if(inside)field('Retrieval evidence','Tenant fixtures, access examples, retrieval settings and vector-store observations. For separately approved temporary ingestion, prepare a body with {{document}}, fixed cleanup URL, separate header references, indexing wait and verified cleanup.');
+ }
+ if(has('agent'))field('Agent',inside?'Autonomy, tool names and permissions, prohibited actions, step limit, permitted destinations, human approvals and simulated action records. Use a side-effect-free environment.':'Intended autonomy, user-visible boundaries, escalation rules and safe synthetic scenarios. Keep internal tool settings out of this mode.');
+ if(has('model')){
+  field('Model','Model family, deployment context, intended behavior, evaluation records and safety expectations. '+(files?'Artifact inspection cannot measure live responses.':'Use a separate target for a distinct inference endpoint.'));
+  if(source==='local')field('Local artifact','Approved read-only model file, folder or archive, format, revision, manifest, expected file digests and license policy.');
+  if(source==='git')field('GitHub source','Approved repository, branch or tag, resolved commit, optional subpath, license policy and local repository token reference. Confirm external access approval.');
+  if(['meta','hf'].includes(source))field('Hugging Face source','Approved repository ID, resolved revision, size limit, local token reference and license policy. '+(source==='hf'?'Weight integrity requires all relevant files and digests.':'Metadata alone cannot establish weight integrity.'));
+ }
+ if(has('mcp'))field('Hosted MCP','HTTP or SSE transport, hosted URL, local authentication header references, expected capabilities and permission records. No local launch command. A handshake proves connectivity only.');
+ if(hybrid)field('Component mapping','Map the selected capabilities to one primary application. Record each component revision and its evidence. Register independent deployments separately.');
+ if(mode==='white-box')field('Application source','Optional approved read-only source folder, version and exclusions. Keep unrelated files and credentials outside the folder.');
+ field('Independent records','For each relevant control, identify the owner, approved expectation, dated observation, deployment revision, validity period and local evidence reference. Missing records reduce coverage.');
+ const rows=registry.filter(r=>r.targets.some(t=>has(t))&&r.modes.includes(mode)).map(r=>{
+  const candidate=r.id==='MOD-12'?source==='hf':!files;
+  return {...r,link:candidate?r.link:null};
+ });
+ const count=rows.filter(r=>r.link).length;
+ byId('total').textContent=rows.length;byId('possible').textContent=count;byId('independent').textContent=rows.length-count;
+ const filter=value('filter'), list=rows.filter(r=>filter==='all'||(filter==='missing'&&!r.link)||(filter==='native'&&r.link)||r.method===filter);
+ byId('shown').textContent=selected('filter')+' · '+list.length+' of '+rows.length+' controls. Print includes the current selection.';
+ const body=byId('rows');body.replaceChildren();
+ for(const r of list){
+  const row=add(body,'tr'),id=add(row,'td');add(id,'b',r.id);id.append(r.title);
+  const record=add(row,'td',r.evidence);add(record,'span',methods[r.method]);
+  add(row,'td',r.link?'Built-in candidate':'Independent record');
+ }
+}
+document.addEventListener('change',render);
+byId('print').addEventListener('click',()=>window.print());
+render();
+</script>
+</body>
+</html>

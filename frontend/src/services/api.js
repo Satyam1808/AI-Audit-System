@@ -221,7 +221,10 @@ export const openRunEventStream = (id, { onEvent, onFallback } = {}) => {
   }
   let fellBack = false;
   const source = new window.EventSource(`/api/audit/runs/${id}/events`, { withCredentials: true });
-  const names = ['snapshot', 'progress', 'log', 'terminal'];
+  const names = [
+    'snapshot', 'progress', 'log', 'terminal',
+    'node_start', 'node_end', 'agent_thought', 'tool_call', 'interrupt_required', 'finding_verified',
+  ];
   const listeners = names.map((name) => {
     const handler = (ev) => {
       try {
@@ -331,5 +334,107 @@ export const resetAgents = () => data(auditApi.post('/agents/reset'));
 
 export const getAuditLog = (projectId, limit = 120) =>
   engineGet('/audit-log', { params: { project_id: projectId, limit } });
+
+/* ── Wave 2: 15-Asset Taxonomy, Bulk Intake, Auto-Recon & Target Artifacts ── */
+export const getTaxonomy = () => engineGet('/taxonomy', {}, STATIC_CACHE_TTL);
+
+export const downloadIntakeTemplate = async (format = 'xlsx') => {
+  const fmt = format === 'yaml' ? 'yaml' : 'xlsx';
+  const res = await auditApi.get('/intake/template', {
+    params: { format: fmt },
+    responseType: 'blob',
+    timeout: 60000,
+  });
+  const contentType = String(res.headers?.['content-type'] || '');
+  const disposition = String(res.headers?.['content-disposition'] || '');
+  const fallbackName = fmt === 'yaml' ? 'ai-system-intake-template.yaml' : 'AI-System-Intake.xlsx';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  let filename = match ? match[1] : fallbackName;
+  let blob = res.data;
+
+  if (contentType.includes('application/json') && blob instanceof Blob) {
+    const text = await blob.text();
+    const parsed = JSON.parse(text);
+    filename = parsed.filename || filename;
+    if (parsed.encoding === 'base64' && parsed.content) {
+      const byteString = atob(parsed.content);
+      const bytes = new Uint8Array(byteString.length);
+      for (let i = 0; i < byteString.length; i += 1) bytes[i] = byteString.charCodeAt(i);
+      blob = new Blob([bytes], { type: parsed.mime || 'application/octet-stream' });
+    } else {
+      blob = new Blob([parsed.content || ''], { type: parsed.mime || 'text/yaml' });
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return filename;
+};
+
+export const importManifest = (projectId, payloadOrFormData, dryRun = true) => {
+  const isForm = typeof FormData !== 'undefined' && payloadOrFormData instanceof FormData;
+  const body = isForm
+    ? payloadOrFormData
+    : (typeof payloadOrFormData === 'string' ? { content: payloadOrFormData } : (payloadOrFormData || {}));
+  return data(auditApi.post(`/projects/${projectId}/import-manifest`, body, {
+    params: { dry_run: Boolean(dryRun) },
+    ...(isForm ? { headers: { 'Content-Type': undefined } } : {}),
+    timeout: 120000,
+  }));
+};
+
+export const submitVaultSecrets = (projectId, secrets) =>
+  data(auditApi.post(`/projects/${projectId}/vault-secrets`, { secrets }));
+
+export const testAllProjectTargets = (projectId) =>
+  data(auditApi.post(`/projects/${projectId}/test-all-targets`, {}, { timeout: 180000 }));
+
+export const autoReconTarget = (targetId) =>
+  data(auditApi.post(`/targets/${targetId}/auto-recon`, {}, { timeout: 120000 }));
+
+export const listTargetArtifacts = (targetId) =>
+  engineGet(`/targets/${targetId}/artifacts`);
+
+export const uploadTargetArtifact = (targetId, formData) =>
+  data(auditApi.post(`/targets/${targetId}/artifacts`, formData, {
+    headers: { 'Content-Type': undefined },
+    timeout: 300000,
+    maxBodyLength: Infinity,
+    maxContentLength: Infinity,
+  }));
+
+/* ── Wave 2: Vector DB & Knowledge Base (RAG) Management ── */
+export const getVectorDbSettings = () => engineGet('/vectordb/settings');
+export const updateVectorDbSettings = (cfg) => data(auditApi.put('/vectordb/settings', cfg));
+
+export const listKbDocuments = (params = {}) => engineGet('/vectordb/kb', { params });
+export const uploadKbDocument = (formDataOrJson) => {
+  const isForm = typeof FormData !== 'undefined' && formDataOrJson instanceof FormData;
+  return data(auditApi.post('/vectordb/kb/upload', formDataOrJson, {
+    ...(isForm ? { headers: { 'Content-Type': undefined } } : {}),
+    timeout: 120000,
+  }));
+};
+export const seedKbStandards = () => data(auditApi.post('/vectordb/kb/seed', {}, { timeout: 120000 }));
+export const deleteKbDocument = (docId) => data(auditApi.delete(`/vectordb/kb/${docId}`));
+export const searchVectorDb = (payload) => data(auditApi.post('/vectordb/search', payload, { timeout: 60000 }));
+export const purgeProjectVectors = (projectId) =>
+  data(auditApi.post(`/projects/${projectId}/purge-vectors`, {}, { timeout: 120000 }));
+
+/* ── Wave 2: Autonomous LangGraph Orchestrator, Interrupts & Correlation ── */
+export const getOrchestratorSettings = () => engineGet('/orchestrator/settings');
+export const updateOrchestratorSettings = (cfg) => data(auditApi.put('/orchestrator/settings', cfg));
+export const respondToRunInterrupt = (runId, payload) =>
+  data(auditApi.post(`/runs/${runId}/interrupt-response`, payload));
+export const resumeRunGraph = (runId) =>
+  data(auditApi.post(`/runs/${runId}/resume-graph`, {}, { timeout: 120000 }));
+export const getProjectCorrelation = (projectId) =>
+  engineGet(`/projects/${projectId}/correlation`);
 
 export default api;

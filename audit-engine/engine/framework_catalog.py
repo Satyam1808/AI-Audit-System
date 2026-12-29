@@ -25,11 +25,11 @@ from .store import store
 
 
 SCHEMA_VERSION = 1
-BUILTIN_CATALOG_VERSION = "builtin-2026.12.2"
+BUILTIN_CATALOG_VERSION = "builtin-2026.12.3"
 MAPPING_VERSION = "builtin-crosswalk-1"
 FRAMEWORK_KEYS = (
-    "owasp_llm", "owasp_agentic", "mitre_atlas", "nist_ai_rmf", "nist_ai_600_1",
-    "iso_42001", "iso_27001", "owasp_asvs", "eu_ai_act",
+    "owasp_llm", "owasp_ml", "owasp_agentic", "mitre_atlas", "nist_ai_rmf", "nist_ai_600_1",
+    "iso_42001", "iso_27001", "owasp_asvs", "eu_ai_act", "certin_baseline",
 )
 _ID_RE = re.compile(r"^[a-z][a-z0-9_:-]{1,79}$")
 
@@ -56,6 +56,11 @@ _FRAMEWORK_SOURCES = {
         "OWASP Top 10 for LLM Applications 2025",
         "https://genai.owasp.org/llm-top-10/",
         "Built-in control names inherited from the engine's 2025 OWASP mapping table.",
+    ),
+    "owasp_ml": _source(
+        "OWASP Machine Learning Security Top 10",
+        "https://owasp.org/www-project-machine-learning-security-top-10/",
+        "Universal ML01-ML10 security categories for predictive, tabular, vision, audio, and deep learning AI systems.",
     ),
     "owasp_agentic": _source(
         "OWASP Top 10 for Agentic Applications 2026",
@@ -97,10 +102,16 @@ _FRAMEWORK_SOURCES = {
         "https://eur-lex.europa.eu/eli/reg/2024/1689/oj",
         "Article mappings indicate evidence relevance only and never establish legal conformity.",
     ),
+    "certin_baseline": _source(
+        "CERT-In General Cybersecurity & AI Audit Best Practices",
+        "https://www.cert-in.org.in/",
+        "Sector-agnostic operational cybersecurity hygiene controls for AI audit logging, time sync, IR readiness, AI-BOM, and isolation.",
+    ),
 }
 
 _FRAMEWORK_META = {
     "owasp_llm": ("OWASP LLM", "2025", "OWASP Top 10 for LLM Applications 2025"),
+    "owasp_ml": ("OWASP ML", "2023", "OWASP Machine Learning Security Top 10"),
     "owasp_agentic": ("OWASP Agentic", "2026", "OWASP Top 10 for Agentic Applications 2026"),
     "mitre_atlas": ("MITRE ATLAS", "builtin-snapshot-1", "MITRE ATLAS adversarial threat techniques"),
     "nist_ai_rmf": ("NIST AI RMF", "1.0", "NIST AI Risk Management Framework"),
@@ -109,6 +120,7 @@ _FRAMEWORK_META = {
     "iso_27001": ("ISO/IEC 27001", "2022", "ISO/IEC 27001 Information Security Annex A"),
     "owasp_asvs": ("OWASP ASVS", "4.0", "OWASP Application Security Verification Standard"),
     "eu_ai_act": ("EU AI Act", "2024/1689", "Selected AI Act article references"),
+    "certin_baseline": ("CERT-In Baseline", "2026", "CERT-In General Cybersecurity & AI Audit Best Practices"),
 }
 
 
@@ -163,6 +175,7 @@ def _control_seed(framework_id: str, control_id: str, name: str) -> Dict[str, An
 def _control_seeds() -> List[Dict[str, Any]]:
     groups = {
         "owasp_llm": legacy.OWASP_LLM_2025,
+        "owasp_ml": legacy.OWASP_ML_TOP10,
         "owasp_agentic": legacy.OWASP_AGENTIC,
         "mitre_atlas": legacy.MITRE_ATLAS,
         "nist_ai_rmf": legacy.NIST_NAMES,
@@ -171,6 +184,7 @@ def _control_seeds() -> List[Dict[str, Any]]:
         "iso_27001": legacy.ISO_27001_NAMES,
         "owasp_asvs": legacy.OWASP_ASVS_NAMES,
         "eu_ai_act": legacy.EU_AI_ACT_NAMES,
+        "certin_baseline": legacy.CERTIN_BASELINE,
     }
     return [
         _control_seed(framework_id, control_id, name)

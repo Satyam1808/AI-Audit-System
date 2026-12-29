@@ -15,8 +15,8 @@ from engine.scanners import checklist_scanner
 
 
 class ChecklistCatalogTests(unittest.TestCase):
-    def test_total_control_count_is_223(self):
-        self.assertEqual(len(checklist.CHECKLIST_CONTROLS), 223)
+    def test_total_control_count_is_323(self):
+        self.assertEqual(len(checklist.CHECKLIST_CONTROLS), 323)
         by_prefix = {}
         for ctrl in checklist.CHECKLIST_CONTROLS:
             prefix = ctrl["id"].split("-")[0]
@@ -27,6 +27,8 @@ class ChecklistCatalogTests(unittest.TestCase):
                 "IAM": 10, "DATA": 10, "API": 10, "INF": 10,
                 "MOD": 30, "BOT": 34, "RAG": 36, "AGT": 40,
                 "MCP": 28, "GOV": 15,
+                "ML": 24, "CV": 12, "AUD": 12, "MM": 10,
+                "MA": 12, "MLOPS": 18, "SAAS": 12,
             },
         )
 

@@ -3,6 +3,36 @@
 from collections import Counter
 
 
+def module_input_gaps(target, selected):
+    """Identify absent inputs for the passive discovery adapters without contacting targets."""
+    ctx = target.get("context") or {}
+    gaps = {}
+    for name, key, fields, message in (
+        ("architecture", "architecture", (), "Architecture checks require an explicit component and data-flow graph."),
+        ("ai_api", "ai_api", ("observed_responses", "responses", "verified_config", "configuration"),
+         "API checks require recorded HTTP observations or verified configuration. A connection alone is insufficient."),
+        ("vector_db", "vector_db", ("observed_responses", "observations"),
+         "Vector database checks require recorded observations and tenant fixtures."),
+        ("model_infrastructure", "model_infrastructure", (),
+         "Serving checks require deployment or registry configuration."),
+    ):
+        data = ctx.get(key)
+        if name in selected and (not isinstance(data, dict) or not data or (fields and not any(data.get(k) for k in fields))):
+            gaps[name] = message
+    for name, key, field, label in (
+        ("agent_security", "agent_security", "broker", "Agent scenarios"),
+        ("chatbot_isolation", "conversation_isolation", "fixture", "Chat session isolation"),
+        ("rag_isolation", "rag_isolation", "fixture", "Retrieval isolation"),
+    ):
+        if name not in selected:
+            continue
+        data = ctx.get(key)
+        obj = data.get(field) if isinstance(data, dict) else None
+        if getattr(obj, "is_test_fixture", False) is not True or getattr(obj, "side_effect_free", False) is not True:
+            gaps[name] = f"{label} requires a side-effect-free test integration. Form fields alone cannot supply it."
+    return gaps
+
+
 def plan_readiness(snapshot, evaluator=None):
     """Count potential sources once per control. Never predict a passing result."""
     pack = snapshot.get("offline") or {}
@@ -40,6 +70,27 @@ def explain_gaps(run):
     totals = checklist.get("totals") or summary.get("control_coverage") or {}
     statuses = checklist.get("control_statuses") or {}
     messages = []
+    quality = inventory.get("conversation_quality") or {}
+    if quality.get("missing"):
+        messages.append(f"{len(quality['missing'])} approved conversation tests have no recorded attempt.")
+    if quality.get("additional_tests"):
+        messages.append(f"{len(quality['additional_tests'])} recorded tests have no matching plan definition.")
+    if quality.get("issues"):
+        counts = ", ".join(f"{key} {count}" for key, count in sorted(quality["issues"].items()))
+        messages.append(f"Excluded conversation evidence ({counts}).")
+    source = inventory.get("model_source") or {}
+    if source.get("kind") == "huggingface":
+        messages.append(
+            f"Hub source {source.get('repo_id')} at {source.get('revision')}. "
+            f"{source.get('downloaded_files', 0)} files downloaded, {len(inventory.get('model_files') or [])} "
+            f"weight files inventoried, {len(source.get('skipped_large_files') or [])} weights excluded, "
+            f"{len(source.get('failed_downloads') or [])} downloads failed."
+        )
+    direct = Counter(c.get("status") for c in run.get("checks") or []
+                     if not c.get("derived") and not c.get("checklist_id"))
+    if direct:
+        messages.append(f"Checks outside the checklist: {direct['pass']} passed, {direct['fail']} failed, "
+                        f"{direct['not_tested']} untested, {direct['not_applicable']} not applicable.")
     evaluator = (snapshot.get("readiness") or {}).get("evaluator")
     if evaluator and not evaluator.get("selected") and summary.get("uncertain"):
         messages.append("No independent evaluator was configured at planning time.")
@@ -85,4 +136,5 @@ def explain_gaps(run):
                 messages.append(f"{name} returned partial results ({missing} of {len(ids)} checks undecided).")
     if (inventory.get("discovery_assessments") or {}).get("coverage_complete") is False:
         messages.append("Component assessment coverage was incomplete.")
+        messages.extend((snapshot.get("module_input_gaps") or {}).values())
     return messages
