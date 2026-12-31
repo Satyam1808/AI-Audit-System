@@ -90,6 +90,7 @@ export default function AddProvider() {
     temperature: 0.7,
     tags: ['audit', 'general'],
     isActive: true,
+    verifyTls: true,
   });
 
   const [showKey, setShowKey] = useState(false);
@@ -131,6 +132,7 @@ export default function AddProvider() {
             temperature: data.temperature ?? 0.7,
             tags: data.tags || [],
             isActive: data.isActive ?? true,
+            verifyTls: data.verifyTls !== false,
           });
         }
       })
@@ -203,6 +205,7 @@ export default function AddProvider() {
           provider: formData.provider,
           baseUrl: base,
           apiKey: (formData.apiKey || '').trim(),
+          verifyTls: formData.verifyTls !== false,
           ...(isEdit ? { providerId: id } : {}),
         });
         if (discoverSeqRef.current !== seq) return;
@@ -236,7 +239,7 @@ export default function AddProvider() {
         if (discoverSeqRef.current === seq) setDiscovering(false);
       }
     },
-    [formData.provider, formData.baseUrl, formData.apiKey, isEdit, id]
+    [formData.provider, formData.baseUrl, formData.apiKey, formData.verifyTls, isEdit, id]
   );
 
   // Auto-fetch models smoothly when a valid Base URL (+ API key when needed) is entered
@@ -256,7 +259,7 @@ export default function AddProvider() {
     const hasKeyOrSaved = key.length >= 6 || isEdit;
     if (requiresKey && !hasKeyOrSaved) return undefined;
 
-    const autoSignature = `${formData.provider}|${base}|${key ? `len:${key.length}:${key.slice(-4)}` : (isEdit ? `saved:${id}` : 'nokey')}`;
+    const autoSignature = `${formData.provider}|${base}|tls:${formData.verifyTls !== false}|${key ? `len:${key.length}:${key.slice(-4)}` : (isEdit ? `saved:${id}` : 'nokey')}`;
     if (lastAutoKeyRef.current === autoSignature) return undefined;
 
     const timer = setTimeout(() => {
@@ -264,7 +267,7 @@ export default function AddProvider() {
       fetchAvailableModels({ silent: true });
     }, 750);
     return () => clearTimeout(timer);
-  }, [fetching, formData.provider, formData.baseUrl, formData.apiKey, isEdit, id, fetchAvailableModels]);
+  }, [fetching, formData.provider, formData.baseUrl, formData.apiKey, formData.verifyTls, isEdit, id, fetchAvailableModels]);
 
   // Test connection directly from the form
   const handleTestConnection = async () => {
@@ -359,6 +362,7 @@ export default function AddProvider() {
         temperature: parseFloat(formData.temperature) || 0.7,
         tags: formData.tags,
         isActive: formData.isActive,
+        verifyTls: formData.verifyTls !== false,
       };
 
       // Only send apiKey if non-empty
@@ -553,6 +557,25 @@ export default function AddProvider() {
                   ? 'Ollama does not require an API key by default. You can leave this blank.'
                   : 'Keys are encrypted at rest with AES-256 before storing in MongoDB.'}
               </span>
+            </div>
+
+            {/* Self-signed / internal HTTPS TLS option */}
+            <div className="form-group" style={{ marginBottom: 20 }}>
+              <label className="check-row" style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={formData.verifyTls === false}
+                  onChange={(e) => {
+                    const skipTls = e.target.checked;
+                    setFormData((prev) => ({ ...prev, verifyTls: !skipTls }));
+                    setDiscoverError('');
+                  }}
+                  style={{ width: 16, height: 16, accentColor: 'var(--accent-cyan)', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '0.86rem', color: 'var(--text-primary)' }}>
+                  Allow self-signed / internal HTTPS certificates (skip TLS verification for this endpoint)
+                </span>
+              </label>
             </div>
 
             {/* Model Identifier */}

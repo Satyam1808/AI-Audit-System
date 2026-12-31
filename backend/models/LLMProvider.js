@@ -68,6 +68,11 @@ const llmProviderSchema = new mongoose.Schema(
       default: true,
     },
 
+    verifyTls: {
+      type: Boolean,
+      default: true,
+    },
+
     maxTokens: {
       type: Number,
       default: 4096,

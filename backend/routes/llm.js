@@ -14,8 +14,14 @@
  */
 
 const express = require('express');
+const https = require('https');
 const axios = require('axios');
 const mongoose = require('mongoose');
+
+const insecureHttpsAgent = new https.Agent({ rejectUnauthorized: false });
+function tlsOptions(verifyTls) {
+  return verifyTls === false ? { httpsAgent: insecureHttpsAgent } : {};
+}
 const LLMProvider = require('../models/LLMProvider');
 const { encrypt } = require('../middleware/encryption');
 const { AppError } = require('../middleware/errorHandler');
@@ -337,7 +343,7 @@ function extractRawModelList(payload) {
   return [];
 }
 
-async function discoverModelsFromEndpoint({ provider = 'openai', baseUrl, apiKey = '', httpClient = axios }) {
+async function discoverModelsFromEndpoint({ provider = 'openai', baseUrl, apiKey = '', verifyTls = true, httpClient = axios }) {
   const rawBase = String(baseUrl || '').trim();
   if (!rawBase) {
     throw new AppError('Base URL is required to fetch models.', 400);
@@ -386,11 +392,14 @@ async function discoverModelsFromEndpoint({ provider = 'openai', baseUrl, apiKey
   }
 
   let lastError = null;
+  const tls = tlsOptions(verifyTls);
   for (const candidate of candidates) {
     try {
       const resp = await httpClient.get(candidate.url, {
         headers: candidate.headers,
         timeout,
+        maxRedirects: 0,
+        ...tls,
         validateStatus: (s) => s >= 200 && s < 300,
       });
       const models = normalizeDiscoveredModels(extractRawModelList(resp.data));
@@ -425,19 +434,21 @@ async function discoverModelsFromEndpoint({ provider = 'openai', baseUrl, apiKey
 router.post(
   '/discover-models',
   asyncHandler(async (req, res) => {
-    const { provider, baseUrl, apiKey, providerId } = req.body || {};
+    const { provider, baseUrl, apiKey, providerId, verifyTls } = req.body || {};
     let resolvedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
     let resolvedBaseUrl = typeof baseUrl === 'string' ? baseUrl.trim() : '';
     let resolvedProvider = provider || 'custom';
+    let resolvedVerifyTls = verifyTls !== undefined ? verifyTls !== false : true;
 
     // When editing an existing provider and no new key is typed, use its stored key.
-    if (!resolvedKey && providerId) {
+    if (providerId) {
       validateObjectId(providerId);
       const saved = await LLMProvider.findOne(scopedFilter(req, { _id: providerId }));
       if (saved) {
-        resolvedKey = saved.getDecryptedKey();
+        if (!resolvedKey) resolvedKey = saved.getDecryptedKey();
         if (!resolvedBaseUrl) resolvedBaseUrl = saved.baseUrl;
         if (!provider) resolvedProvider = saved.provider;
+        if (verifyTls === undefined && saved.verifyTls === false) resolvedVerifyTls = false;
       }
     }
 
@@ -445,6 +456,7 @@ router.post(
       provider: resolvedProvider,
       baseUrl: resolvedBaseUrl,
       apiKey: resolvedKey,
+      verifyTls: resolvedVerifyTls,
     });
 
     res.json({ success: true, data: result });
@@ -481,6 +493,7 @@ router.post(
       modelId,
       description,
       isActive,
+      verifyTls,
       maxTokens,
       temperature,
       tags,
@@ -495,6 +508,7 @@ router.post(
       modelId: modelId.trim(),
       description: description || '',
       isActive: isActive !== undefined ? isActive : true,
+      verifyTls: verifyTls !== undefined ? Boolean(verifyTls) : true,
       maxTokens: maxTokens || 4096,
       temperature: temperature !== undefined ? temperature : 0.7,
       tags: tags || [],
@@ -524,6 +538,7 @@ router.put(
       'modelId',
       'description',
       'isActive',
+      'verifyTls',
       'maxTokens',
       'temperature',
       'tags',
@@ -601,6 +616,7 @@ router.post(
 
     try {
       let response;
+      const tls = tlsOptions(provider.verifyTls);
 
       if (provider.provider === 'ollama') {
         // ─── Ollama uses its own /api/chat endpoint ───
@@ -611,7 +627,7 @@ router.post(
             messages: [{ role: 'user', content: 'Hello, respond with one word.' }],
             stream: false,
           },
-          { timeout: 30000, maxRedirects: 0 }
+          { timeout: 30000, maxRedirects: 0, ...tls }
         );
       } else if (provider.provider === 'anthropic') {
         // ─── Anthropic uses /v1/messages with a different format ───
@@ -630,6 +646,7 @@ router.post(
             },
             timeout: 30000,
             maxRedirects: 0,
+            ...tls,
           }
         );
       } else {
@@ -649,6 +666,7 @@ router.post(
             },
             timeout: 30000,
             maxRedirects: 0,
+            ...tls,
           }
         );
       }
@@ -742,6 +760,7 @@ router.post(
 
     try {
       let response;
+      const tls = tlsOptions(provider.verifyTls);
 
       if (provider.provider === 'ollama') {
         // ─── Ollama /api/chat ───
@@ -757,7 +776,7 @@ router.post(
               temperature: effectiveTemperature,
             },
           },
-          { timeout: 120000, maxRedirects: 0 }
+          { timeout: 120000, maxRedirects: 0, ...tls }
         );
 
         // Normalise Ollama response to OpenAI shape only after proving that an
@@ -808,6 +827,7 @@ router.post(
             },
             timeout: 120000,
             maxRedirects: 0,
+            ...tls,
           }
         );
 
@@ -865,6 +885,7 @@ router.post(
             },
             timeout: 120000,
             maxRedirects: 0,
+            ...tls,
           }
         );
 

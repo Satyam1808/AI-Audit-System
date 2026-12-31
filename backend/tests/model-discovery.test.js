@@ -139,3 +139,30 @@ test('rejects invalid URLs and surfaces clear auth errors on HTTP 401', async ()
     /Authentication failed \(HTTP 401\)/i
   );
 });
+
+test('attaches per-request insecure httpsAgent only when verifyTls is false', async () => {
+  const seenOpts = [];
+  const httpClient = {
+    async get(_url, opts) {
+      seenOpts.push(opts);
+      return { status: 200, data: { data: [{ id: 'internal-llm' }] } };
+    },
+  };
+
+  await discoverModelsFromEndpoint({
+    provider: 'custom',
+    baseUrl: 'https://internal-llm.local/v1',
+    verifyTls: true,
+    httpClient,
+  });
+  await discoverModelsFromEndpoint({
+    provider: 'custom',
+    baseUrl: 'https://internal-llm.local/v1',
+    verifyTls: false,
+    httpClient,
+  });
+
+  assert.equal(seenOpts[0].httpsAgent, undefined);
+  assert.ok(seenOpts[1].httpsAgent);
+  assert.equal(seenOpts[1].httpsAgent.options.rejectUnauthorized, false);
+});
