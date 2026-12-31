@@ -6,10 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir \
-    httpx>=0.27.0 \
-    bandit==1.8.0 \
-    cyclonedx-python-lib==8.4.0
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir \
+    "httpx>=0.27.0" \
+    "bandit==1.8.0" \
+    "cyclonedx-python-lib==8.4.0"
 
 COPY run_mlops_probe.py /app/run_mlops_probe.py
 

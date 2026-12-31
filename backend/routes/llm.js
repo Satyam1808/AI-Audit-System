@@ -296,6 +296,162 @@ router.get(
 );
 
 // ══════════════════════════════════════════════════════════════
+// POST /api/llm/providers/discover-models
+// Probe the configured endpoint to list available model IDs.
+// ══════════════════════════════════════════════════════════════
+function normalizeDiscoveredModels(rawList) {
+  const seen = new Map();
+  for (const item of Array.isArray(rawList) ? rawList : []) {
+    if (typeof item === 'string' && item.trim()) {
+      const id = item.trim();
+      if (!seen.has(id)) seen.set(id, { id, label: id });
+      continue;
+    }
+    if (!item || typeof item !== 'object') continue;
+    let id = String(item.id || item.name || item.model || '').trim();
+    if (!id) continue;
+    // Google Gemini returns "models/gemini-2.0-flash" — strip the leading "models/"
+    if (id.startsWith('models/')) {
+      if (
+        Array.isArray(item.supportedGenerationMethods) &&
+        item.supportedGenerationMethods.length > 0 &&
+        !item.supportedGenerationMethods.includes('generateContent')
+      ) {
+        continue;
+      }
+      id = id.slice('models/'.length);
+    }
+    const display = String(item.display_name || item.displayName || '').trim();
+    const label = display && display !== id ? `${id} — ${display}` : id;
+    if (!seen.has(id)) seen.set(id, { id, label });
+  }
+  return Array.from(seen.values()).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function extractRawModelList(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return [];
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload.models)) return payload.models;
+  if (Array.isArray(payload.results)) return payload.results;
+  return [];
+}
+
+async function discoverModelsFromEndpoint({ provider = 'openai', baseUrl, apiKey = '', httpClient = axios }) {
+  const rawBase = String(baseUrl || '').trim();
+  if (!rawBase) {
+    throw new AppError('Base URL is required to fetch models.', 400);
+  }
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawBase);
+  } catch {
+    throw new AppError('Base URL must be a valid HTTP or HTTPS URL.', 400);
+  }
+  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    throw new AppError('Base URL must use http:// or https://.', 400);
+  }
+
+  const cleanBase = rawBase.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '');
+  const key = String(apiKey || '').trim();
+  const providerType = String(provider || 'custom').toLowerCase();
+  const timeout = 12000;
+
+  const candidates = [];
+  if (providerType === 'ollama') {
+    const rootBase = cleanBase.replace(/\/v1$/i, '');
+    candidates.push({ url: `${rootBase}/api/tags`, headers: key ? { Authorization: `Bearer ${key}` } : {} });
+    candidates.push({ url: `${rootBase}/v1/models`, headers: key ? { Authorization: `Bearer ${key}` } : {} });
+  } else if (providerType === 'anthropic') {
+    const headers = { 'anthropic-version': '2023-06-01' };
+    if (key) headers['x-api-key'] = key;
+    const url = /\/v1$/i.test(cleanBase) ? `${cleanBase}/models` : `${cleanBase}/v1/models`;
+    candidates.push({ url, headers });
+  } else if (providerType === 'google') {
+    const headers = key ? { 'x-goog-api-key': key } : {};
+    candidates.push({ url: `${cleanBase}/models`, headers });
+  } else {
+    const headers = {};
+    if (key) {
+      headers.Authorization = `Bearer ${key}`;
+      if (providerType === 'azure') headers['api-key'] = key;
+    }
+    candidates.push({ url: `${cleanBase}/models`, headers });
+    if (!/\/v1$/i.test(cleanBase) && !/\/openai\/deployments\//i.test(cleanBase)) {
+      candidates.push({ url: `${cleanBase}/v1/models`, headers });
+    }
+    if (providerType === 'custom') {
+      candidates.push({ url: `${cleanBase.replace(/\/v1$/i, '')}/api/tags`, headers });
+    }
+  }
+
+  let lastError = null;
+  for (const candidate of candidates) {
+    try {
+      const resp = await httpClient.get(candidate.url, {
+        headers: candidate.headers,
+        timeout,
+        validateStatus: (s) => s >= 200 && s < 300,
+      });
+      const models = normalizeDiscoveredModels(extractRawModelList(resp.data));
+      if (models.length > 0) {
+        return { models, count: models.length, endpoint: candidate.url };
+      }
+      // Valid 200 JSON with empty list — keep trying fallback candidates if any
+      lastError = new AppError('Endpoint responded but returned no models.', 404);
+    } catch (err) {
+      const status = err.response?.status;
+      if (status === 401 || status === 403) {
+        throw new AppError(
+          `Authentication failed (HTTP ${status}) while fetching models. Check your API key.`,
+          400
+        );
+      }
+      const msg =
+        err.response?.data?.error?.message ||
+        err.response?.data?.message ||
+        err.message ||
+        'Could not reach model list endpoint';
+      lastError = new AppError(
+        status ? `Endpoint returned HTTP ${status}: ${String(msg).slice(0, 180)}` : String(msg).slice(0, 180),
+        502
+      );
+    }
+  }
+
+  throw lastError || new AppError('No models could be discovered from this endpoint.', 502);
+}
+
+router.post(
+  '/discover-models',
+  asyncHandler(async (req, res) => {
+    const { provider, baseUrl, apiKey, providerId } = req.body || {};
+    let resolvedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    let resolvedBaseUrl = typeof baseUrl === 'string' ? baseUrl.trim() : '';
+    let resolvedProvider = provider || 'custom';
+
+    // When editing an existing provider and no new key is typed, use its stored key.
+    if (!resolvedKey && providerId) {
+      validateObjectId(providerId);
+      const saved = await LLMProvider.findOne(scopedFilter(req, { _id: providerId }));
+      if (saved) {
+        resolvedKey = saved.getDecryptedKey();
+        if (!resolvedBaseUrl) resolvedBaseUrl = saved.baseUrl;
+        if (!provider) resolvedProvider = saved.provider;
+      }
+    }
+
+    const result = await discoverModelsFromEndpoint({
+      provider: resolvedProvider,
+      baseUrl: resolvedBaseUrl,
+      apiKey: resolvedKey,
+    });
+
+    res.json({ success: true, data: result });
+  })
+);
+
+// ══════════════════════════════════════════════════════════════
 // GET /api/llm/providers/:id
 // ══════════════════════════════════════════════════════════════
 router.get(
@@ -786,3 +942,5 @@ router.use((err, _req, res, next) => {
 });
 
 module.exports = router;
+module.exports.discoverModelsFromEndpoint = discoverModelsFromEndpoint;
+module.exports.normalizeDiscoveredModels = normalizeDiscoveredModels;

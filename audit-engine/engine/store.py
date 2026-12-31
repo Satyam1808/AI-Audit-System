@@ -222,7 +222,6 @@ class Store:
                     [("plan_id", ASCENDING)], name="ux_runs_plan", unique=True,
                     partialFilterExpression={"plan_id": {"$type": "string"}},
                 ),
-                IndexModel([("plan_id", ASCENDING)], name="ix_runs_plan"),
                 IndexModel([("organization_id", ASCENDING), ("created_at", DESCENDING)], name="ix_runs_org_created"),
             ],
             "attempts": [

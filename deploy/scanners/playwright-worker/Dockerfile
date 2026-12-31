@@ -8,11 +8,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir \
-    playwright==1.49.0 \
-    fastapi>=0.111.0 \
-    uvicorn[standard]>=0.30.0 \
-    pydantic>=2.7.0
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir \
+    "playwright==1.49.0" \
+    "fastapi>=0.111.0" \
+    "uvicorn[standard]>=0.30.0" \
+    "pydantic>=2.7.0"
 
 COPY server.py /app/server.py
 

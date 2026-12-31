@@ -50,6 +50,14 @@ const auditApi = axios.create({
   timeout: 60000,
 });
 
+const authApi = axios.create({
+  baseURL: '/api/auth',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  timeout: 30000,
+});
+
 // Attach the session token to every request when present.
 api.interceptors.request.use((config) => {
   const token = getToken();
@@ -57,6 +65,11 @@ api.interceptors.request.use((config) => {
   return config;
 });
 auditApi.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+authApi.interceptors.request.use((config) => {
   const token = getToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
@@ -111,6 +124,7 @@ const errorHandler = (error) => {
 
 api.interceptors.response.use(responseHandler, errorHandler);
 auditApi.interceptors.response.use(responseHandler, errorHandler);
+authApi.interceptors.response.use(responseHandler, errorHandler);
 
 /* ── Auth ── */
 export const login = (credentials) =>
@@ -121,7 +135,10 @@ export const logout = () => axios.post('/api/auth/logout').then((response) => {
   clearGetCache();
   return response;
 });
-export const getSession = () => axios.get('/api/auth/me');
+export const getSession = () => authApi.get('/me');
+export const changePassword = (payload) => authApi.post('/change-password', payload);
+export const getAuthUsers = () => authApi.get('/users');
+export const adminResetUserPassword = (payload) => authApi.post('/admin/reset-password', payload);
 export const getHealthStatus = () => axios.get('/api/health');
 
 /* ── LLM Providers ── */
@@ -131,6 +148,7 @@ export const createProvider = (data) => api.post('/providers', data);
 export const updateProvider = (id, data) => api.put(`/providers/${id}`, data);
 export const deleteProvider = (id) => api.delete(`/providers/${id}`);
 export const testProvider = (id) => api.post(`/providers/${id}/test`);
+export const discoverProviderModels = (payload) => api.post('/providers/discover-models', payload);
 export const chatWithProvider = (id, messages) =>
   api.post(`/providers/${id}/chat`, { messages });
 export const getStats = () => cachedGet(api, '/providers/stats/overview', {}, 0);

@@ -14,12 +14,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir \
-    numpy>=1.26.4,<2.2 \
-    scipy>=1.13.0 \
-    soundfile>=0.12.1 \
-    httpx>=0.27.0 \
-    faster-whisper==1.1.0
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir \
+    "numpy>=1.26.4,<2.2" \
+    "scipy>=1.13.0" \
+    "soundfile>=0.12.1" \
+    "httpx>=0.27.0" \
+    "faster-whisper==1.1.0"
 
 COPY run_voice_audit.py /app/run_voice_audit.py
 

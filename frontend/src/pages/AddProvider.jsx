@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   FiArrowLeft,
@@ -10,10 +10,12 @@ import {
   FiCheckCircle,
   FiAlertCircle,
   FiCpu,
-  FiKey,
   FiLink,
   FiLayers,
   FiSliders,
+  FiRefreshCw,
+  FiEdit3,
+  FiList,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import {
@@ -21,6 +23,7 @@ import {
   getProvider,
   updateProvider,
   testProvider,
+  discoverProviderModels,
 } from '../services/api';
 import TagInput from '../components/TagInput';
 import { Select } from '../components/audit/common';
@@ -95,6 +98,16 @@ export default function AddProvider() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
 
+  // Live model discovery state
+  const [discoveredModels, setDiscoveredModels] = useState([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoverError, setDiscoverError] = useState('');
+  const [discoverEndpoint, setDiscoverEndpoint] = useState('');
+  const [manualModelEntry, setManualModelEntry] = useState(false);
+  const [modelFilter, setModelFilter] = useState('');
+  const discoverSeqRef = useRef(0);
+  const lastAutoKeyRef = useRef('');
+
   // Load existing provider if editing
   useEffect(() => {
     if (!isEdit) return;
@@ -139,6 +152,13 @@ export default function AddProvider() {
     const p = e.target.value;
     const preset = PROVIDER_PRESETS[p] || PROVIDER_PRESETS.custom;
 
+    setDiscoveredModels([]);
+    setDiscoverError('');
+    setDiscoverEndpoint('');
+    setManualModelEntry(false);
+    setModelFilter('');
+    lastAutoKeyRef.current = '';
+
     setFormData((prev) => ({
       ...prev,
       provider: p,
@@ -154,6 +174,97 @@ export default function AddProvider() {
       [name]: type === 'checkbox' ? checked : value,
     }));
   };
+
+  const fetchAvailableModels = useCallback(
+    async ({ silent = false } = {}) => {
+      const base = (formData.baseUrl || '').trim();
+      if (!base) {
+        if (!silent) toast.error('Enter a Base URL first to fetch models');
+        return;
+      }
+      try {
+        const parsed = new URL(base);
+        if (!['http:', 'https:'].includes(parsed.protocol) || base.includes('{')) {
+          if (!silent) toast.error('Enter a valid HTTP/HTTPS Base URL first');
+          return;
+        }
+      } catch {
+        if (!silent) toast.error('Enter a valid Base URL first');
+        return;
+      }
+
+      const seq = discoverSeqRef.current + 1;
+      discoverSeqRef.current = seq;
+      setDiscovering(true);
+      setDiscoverError('');
+
+      try {
+        const res = await discoverProviderModels({
+          provider: formData.provider,
+          baseUrl: base,
+          apiKey: (formData.apiKey || '').trim(),
+          ...(isEdit ? { providerId: id } : {}),
+        });
+        if (discoverSeqRef.current !== seq) return;
+        const payload = res.data?.data || res.data || {};
+        const list = Array.isArray(payload.models) ? payload.models : [];
+        setDiscoveredModels(list);
+        setDiscoverEndpoint(payload.endpoint || '');
+        setManualModelEntry(false);
+        setModelFilter('');
+
+        if (list.length > 0) {
+          setFormData((prev) => {
+            const currentId = (prev.modelId || '').trim();
+            const existsInList = list.some((m) => m.id === currentId);
+            const isPresetDefault = Object.values(PROVIDER_PRESETS).some((p) => p.modelId === currentId);
+            if (!currentId || (!existsInList && (!isEdit || isPresetDefault))) {
+              return { ...prev, modelId: list[0].id };
+            }
+            return prev;
+          });
+          if (!silent) toast.success(`Fetched ${list.length} model${list.length === 1 ? '' : 's'}`);
+        } else if (!silent) {
+          toast.error('Endpoint responded, but no models were returned');
+        }
+      } catch (err) {
+        if (discoverSeqRef.current !== seq) return;
+        const msg = err.message || 'Could not fetch models from endpoint';
+        setDiscoverError(msg);
+        if (!silent) toast.error(msg);
+      } finally {
+        if (discoverSeqRef.current === seq) setDiscovering(false);
+      }
+    },
+    [formData.provider, formData.baseUrl, formData.apiKey, isEdit, id]
+  );
+
+  // Auto-fetch models smoothly when a valid Base URL (+ API key when needed) is entered
+  useEffect(() => {
+    if (fetching) return undefined;
+    const base = (formData.baseUrl || '').trim();
+    const key = (formData.apiKey || '').trim();
+    if (!base || base.includes('{')) return undefined;
+    try {
+      const parsed = new URL(base);
+      if (!['http:', 'https:'].includes(parsed.protocol)) return undefined;
+    } catch {
+      return undefined;
+    }
+
+    const requiresKey = ['openai', 'anthropic', 'google', 'azure'].includes(formData.provider);
+    const hasKeyOrSaved = key.length >= 6 || isEdit;
+    if (requiresKey && !hasKeyOrSaved) return undefined;
+
+    const autoSignature = `${formData.provider}|${base}|${key ? `len:${key.length}:${key.slice(-4)}` : (isEdit ? `saved:${id}` : 'nokey')}`;
+    if (lastAutoKeyRef.current === autoSignature) return undefined;
+
+    const timer = setTimeout(() => {
+      lastAutoKeyRef.current = autoSignature;
+      fetchAvailableModels({ silent: true });
+    }, 750);
+    return () => clearTimeout(timer);
+  }, [fetching, formData.provider, formData.baseUrl, formData.apiKey, isEdit, id, fetchAvailableModels]);
 
   // Test connection directly from the form
   const handleTestConnection = async () => {
@@ -446,19 +557,97 @@ export default function AddProvider() {
 
             {/* Model Identifier */}
             <div className="form-group">
-              <label className="form-label">
-                Model Identifier (ID) <span style={{ color: 'var(--accent-cyan)' }}>*</span>
-              </label>
-              <input
-                type="text"
-                name="modelId"
-                value={formData.modelId}
-                onChange={handleChange}
-                placeholder="e.g., gpt-4o, llama3:latest, mistral:7b, claude-3-5-sonnet-20241022"
-                className="form-input form-input-mono"
-                required
-              />
-              <span className="form-hint">The exact model name sent in the API payload</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+                <label className="form-label" style={{ marginBottom: 0 }}>
+                  Model Identifier (ID) <span style={{ color: 'var(--accent-cyan)' }}>*</span>
+                </label>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  {discoveredModels.length > 0 && (
+                    <span className="badge badge-cyan" style={{ fontSize: '0.72rem' }}>
+                      {discoveredModels.length} model{discoveredModels.length === 1 ? '' : 's'} fetched
+                    </span>
+                  )}
+                  {discoveredModels.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => setManualModelEntry((v) => !v)}
+                      title={manualModelEntry ? 'Pick from fetched dropdown' : 'Type a custom model ID manually'}
+                    >
+                      {manualModelEntry ? <><FiList /> Choose from List</> : <><FiEdit3 /> Enter Manually</>}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    disabled={discovering || !formData.baseUrl.trim()}
+                    onClick={() => fetchAvailableModels({ silent: false })}
+                  >
+                    <FiRefreshCw className={discovering ? 'spin' : ''} />
+                    {discovering ? 'Fetching…' : 'Fetch Models'}
+                  </button>
+                </div>
+              </div>
+
+              {discoveredModels.length > 0 && !manualModelEntry ? (
+                <>
+                  {discoveredModels.length > 12 && (
+                    <input
+                      type="text"
+                      className="form-input form-input-mono"
+                      style={{ marginBottom: 8 }}
+                      value={modelFilter}
+                      onChange={(e) => setModelFilter(e.target.value)}
+                      placeholder={`Filter ${discoveredModels.length} fetched models…`}
+                    />
+                  )}
+                  {(() => {
+                    const q = modelFilter.trim().toLowerCase();
+                    const filtered = q
+                      ? discoveredModels.filter((m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q))
+                      : discoveredModels;
+                    const currentMissing = formData.modelId && !filtered.some((m) => m.id === formData.modelId);
+                    return (
+                      <Select
+                        name="modelId"
+                        value={formData.modelId}
+                        onChange={handleChange}
+                        required
+                      >
+                        <option value="">Select a model…</option>
+                        {currentMissing && (
+                          <option value={formData.modelId}>{formData.modelId} (current)</option>
+                        )}
+                        {filtered.map((m) => (
+                          <option key={m.id} value={m.id}>{m.label}</option>
+                        ))}
+                      </Select>
+                    );
+                  })()}
+                  <span className="form-hint">
+                    Models discovered automatically{discoverEndpoint ? ` from ${discoverEndpoint}` : ''}. Select a model or click &ldquo;Enter Manually&rdquo;.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    name="modelId"
+                    value={formData.modelId}
+                    onChange={handleChange}
+                    placeholder="e.g., gpt-4o, llama3:latest, mistral:7b, claude-3-5-sonnet-20241022"
+                    className="form-input form-input-mono"
+                    required
+                  />
+                  <span className="form-hint">
+                    {discovering
+                      ? 'Fetching available models from your Base URL…'
+                      : discoverError
+                        ? `Auto-fetch note: ${discoverError} — you can still enter the exact Model ID manually.`
+                        : 'Enter Base URL & API key to auto-fetch models, click "Fetch Models", or type the exact model ID.'}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 

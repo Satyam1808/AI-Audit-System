@@ -87,6 +87,13 @@ if [[ ! -f "$INSTALL_DIR/.env" ]]; then
     echo "    ALLOWED_ORIGINS=${DEFAULT_ORIGINS}"
 fi
 
+# Initialize durable Fernet vault key for fresh installations (never overwrites existing key)
+if [[ ! -f "$DATA_ROOT/engine-data/engine.key" ]]; then
+    openssl rand 32 | base64 | tr '+/' '-_' | tr -d '\n' > "$DATA_ROOT/engine-data/engine.key"
+    chmod 600 "$DATA_ROOT/engine-data/engine.key"
+    echo "    Initialized durable vault key at $DATA_ROOT/engine-data/engine.key (chmod 600)."
+fi
+
 echo "[5/8] Configuring Host Nginx TLS 1.3 reverse proxy..."
 if [[ ! -f /etc/ssl/ai-audit/fullchain.pem || ! -f /etc/ssl/ai-audit/privkey.pem ]]; then
     openssl req -x509 -nodes -days 365 -newkey rsa:4096 \
@@ -145,7 +152,7 @@ import os
 cache = os.getenv('AUDIT_MODELS_DIR', '/var/lib/ai-audit/cache/fastembed')
 try:
     from fastembed import TextEmbedding, SparseTextEmbedding
-    TextEmbedding(model_name=os.getenv('EMBEDDER_MODEL', 'BAAI/bge-m3'), cache_dir=cache)
+    TextEmbedding(model_name=os.getenv('EMBEDDER_MODEL', 'intfloat/multilingual-e5-large'), cache_dir=cache)
     SparseTextEmbedding(model_name='Qdrant/bm25', cache_dir=cache)
     print('FastEmbed ONNX cache warmed at', cache)
 except Exception as exc:

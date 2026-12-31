@@ -1,11 +1,14 @@
 /**
  * Authentication & Registration endpoints.
  *
- * POST /api/auth/register -> { token, user, expiresIn }
- * POST /api/auth/signup   -> alias for register
- * POST /api/auth/login    -> { token, user, expiresIn }
- * POST /api/auth/logout   -> 200 (client discards the token; stateless)
- * GET  /api/auth/me       -> current session (guarded by requireAuth)
+ * POST /api/auth/register              -> { token, user, expiresIn }
+ * POST /api/auth/signup                -> alias for register
+ * POST /api/auth/login                 -> { token, user, expiresIn }
+ * POST /api/auth/logout                -> 200 (client discards the token; stateless)
+ * GET  /api/auth/me                    -> current session (guarded by requireAuth)
+ * POST /api/auth/change-password       -> self-service password reset (requireAuth)
+ * GET  /api/auth/users                 -> list org users (admin only)
+ * POST /api/auth/admin/reset-password  -> reset org user password (admin only)
  *
  * MongoDB is the only authentication source. backend/data/users.json is read
  * only by the explicit startup migration below; it is never used for login and
@@ -438,6 +441,172 @@ router.get(
           role: req.user.role,
           organizationId: req.user.organizationId,
         },
+      },
+    });
+  })
+);
+
+function validateNewPassword(password) {
+  if (typeof password !== 'string' || !password.trim()) {
+    return 'New password is required.';
+  }
+  if (password.length < 8) {
+    return 'New password must be at least 8 characters long.';
+  }
+  if (password.length > 128) {
+    return 'New password must be at most 128 characters long.';
+  }
+  const normalized = password.trim().toLowerCase();
+  if (
+    ADMIN_PASSWORD_PLACEHOLDERS.has(normalized) ||
+    /^change[-_ ]?me(?:$|[-_ ])/i.test(normalized)
+  ) {
+    return 'Please choose a stronger, non-placeholder password.';
+  }
+  return null;
+}
+
+// ─── Self-Service Change / Reset Password ────────────────────
+router.post(
+  '/change-password',
+  authLimiter,
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const dbUser = req.authUser;
+    if (!dbUser) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'SESSION_USER_NOT_FOUND', message: 'Session user no longer exists.' },
+      });
+    }
+
+    const { currentPassword, newPassword } = req.body || {};
+    if (typeof currentPassword !== 'string' || !currentPassword) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'CURRENT_PASSWORD_REQUIRED', message: 'Current password is required.' },
+      });
+    }
+
+    if (!verifyPassword(currentPassword, dbUser.passwordHash)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_CURRENT_PASSWORD', message: 'Current password is incorrect.' },
+      });
+    }
+
+    const pwError = validateNewPassword(newPassword);
+    if (pwError) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'WEAK_NEW_PASSWORD', message: pwError },
+      });
+    }
+
+    if (verifyPassword(newPassword, dbUser.passwordHash)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'PASSWORD_UNCHANGED', message: 'New password must be different from your current password.' },
+      });
+    }
+
+    dbUser.passwordHash = hashPassword(newPassword);
+    dbUser.updatedAt = new Date();
+    await dbUser.save();
+
+    return res.json({
+      success: true,
+      data: {
+        message: 'Password updated successfully.',
+        token: signToken(req.user.sub),
+        expiresIn: SESSION_TTL,
+      },
+    });
+  })
+);
+
+// ─── Admin: List Organization Users ──────────────────────────
+router.get(
+  '/users',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Administrator role is required to view users.' },
+      });
+    }
+
+    const users = await User.find({ organizationId: req.user.organizationId })
+      .select('username email role organizationId isActive active disabledAt createdAt updatedAt')
+      .sort({ username: 1 })
+      .lean();
+
+    return res.json({
+      success: true,
+      data: {
+        users: users.map((u) => ({
+          username: u.username,
+          email: u.email,
+          role: u.role,
+          organizationId: u.organizationId,
+          isActive: isActiveUser(u),
+          updatedAt: u.updatedAt,
+        })),
+      },
+    });
+  })
+);
+
+// ─── Admin: Reset Any Organization User Password ─────────────
+router.post(
+  '/admin/reset-password',
+  authLimiter,
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Administrator role is required to reset user passwords.' },
+      });
+    }
+
+    const { username, newPassword } = req.body || {};
+    if (typeof username !== 'string' || !username.trim()) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'USERNAME_REQUIRED', message: 'Target username is required.' },
+      });
+    }
+
+    const pwError = validateNewPassword(newPassword);
+    if (pwError) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'WEAK_NEW_PASSWORD', message: pwError },
+      });
+    }
+
+    const targetUser = await User.findOne({
+      username: exactCaseInsensitive(username.trim()),
+      organizationId: req.user.organizationId,
+    });
+    if (!targetUser) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'USER_NOT_FOUND', message: 'User not found in your organization.' },
+      });
+    }
+
+    targetUser.passwordHash = hashPassword(newPassword);
+    targetUser.updatedAt = new Date();
+    await targetUser.save();
+
+    return res.json({
+      success: true,
+      data: {
+        message: `Password reset for '${targetUser.username}'.`,
+        username: targetUser.username,
       },
     });
   })

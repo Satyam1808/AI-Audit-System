@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   FiCpu, FiZap, FiSave, FiInfo, FiPlus, FiSearch, FiServer, FiSliders,
   FiDatabase, FiUploadCloud, FiTrash2, FiShield, FiActivity, FiDownload, FiRefreshCw,
+  FiLock, FiEye, FiEyeOff, FiKey, FiCopy, FiUsers, FiCheckCircle,
 } from 'react-icons/fi';
 import toast from 'react-hot-toast';
 import {
@@ -11,6 +12,7 @@ import {
   getVectorDbSettings, updateVectorDbSettings, listKbDocuments, uploadKbDocument,
   seedKbStandards, deleteKbDocument, searchVectorDb, purgeProjectVectors,
   getOrchestratorSettings, updateOrchestratorSettings,
+  getSession, changePassword, getAuthUsers, adminResetUserPassword, setToken,
 } from '../services/api';
 import { ConfirmDialog, EngineOffline, Select, downloadText, fmtTime } from '../components/audit/common';
 import ProviderCard from '../components/ProviderCard';
@@ -146,7 +148,53 @@ const DEFAULT_ORCH_SETTINGS = {
   langfuse_secret_key: '',
 };
 
-const SETTINGS_TABS = ['providers', 'models', 'vectordb', 'orchestrator', 'system'];
+const SETTINGS_TABS = ['providers', 'models', 'vectordb', 'orchestrator', 'system', 'security'];
+
+function generateStrongPassword(length = 20) {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*-_+=';
+  const all = upper + lower + digits + symbols;
+  const randIndex = (max) => {
+    if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+      const arr = new Uint32Array(1);
+      window.crypto.getRandomValues(arr);
+      return arr[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  };
+  const chars = [
+    upper[randIndex(upper.length)],
+    lower[randIndex(lower.length)],
+    digits[randIndex(digits.length)],
+    symbols[randIndex(symbols.length)],
+  ];
+  while (chars.length < length) chars.push(all[randIndex(all.length)]);
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+function passwordStrength(pw) {
+  const s = String(pw || '');
+  const checks = {
+    length: s.length >= 8,
+    long: s.length >= 14,
+    upper: /[A-Z]/.test(s),
+    lower: /[a-z]/.test(s),
+    digit: /[0-9]/.test(s),
+    symbol: /[^A-Za-z0-9]/.test(s),
+  };
+  const score = [checks.length, checks.long, checks.upper, checks.lower, checks.digit, checks.symbol].filter(Boolean).length;
+  if (!s) return { label: '', badge: '', checks };
+  if (!checks.length) return { label: 'Too short (min 8 chars)', badge: 'badge-danger', checks };
+  if (score <= 3) return { label: 'Fair', badge: 'badge-warning', checks };
+  if (score <= 4) return { label: 'Good', badge: 'badge-cyan', checks };
+  return { label: 'Strong', badge: 'badge-success', checks };
+}
 
 export default function Settings() {
   const navigate = useNavigate();
@@ -202,6 +250,26 @@ export default function Settings() {
   const [orchCfg, setOrchCfg] = useState(DEFAULT_ORCH_SETTINGS);
   const [orchLoading, setOrchLoading] = useState(false);
   const [orchSaving, setOrchSaving] = useState(false);
+
+  // Account & Security (Password Reset) state
+  const [accountUser, setAccountUser] = useState(null);
+  const [orgUsers, setOrgUsers] = useState([]);
+  const [securityLoading, setSecurityLoading] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPw, setShowCurrentPw] = useState(false);
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwError, setPwError] = useState('');
+  const [pwSuccess, setPwSuccess] = useState('');
+  const [adminTargetUser, setAdminTargetUser] = useState('');
+  const [adminNewPw, setAdminNewPw] = useState('');
+  const [adminConfirmPw, setAdminConfirmPw] = useState('');
+  const [showAdminPw, setShowAdminPw] = useState(false);
+  const [adminPwSaving, setAdminPwSaving] = useState(false);
+  const [adminPwError, setAdminPwError] = useState('');
+  const [adminPwSuccess, setAdminPwSuccess] = useState('');
 
   const loadProviders = useCallback(async () => {
     setProvLoading(true);
@@ -277,13 +345,37 @@ export default function Settings() {
     }
   }, []);
 
+  const loadAccountSecurity = useCallback(async () => {
+    setSecurityLoading(true);
+    try {
+      const res = await getSession();
+      const user = res.data?.data?.user || null;
+      setAccountUser(user);
+      if (user?.role === 'admin') {
+        const usersRes = await getAuthUsers().catch(() => null);
+        const list = usersRes?.data?.data?.users || [];
+        setOrgUsers(list);
+        if (list.length) {
+          setAdminTargetUser((cur) => cur || list.find((u) => u.username !== user.username)?.username || list[0].username);
+        }
+      } else {
+        setOrgUsers([]);
+      }
+    } catch (err) {
+      toast.error(err.message || 'Failed to load account profile');
+    } finally {
+      setSecurityLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (tab === 'providers') loadProviders();
     else if (tab === 'models') loadDecisionModels();
     else if (tab === 'vectordb') loadVectorDb();
     else if (tab === 'orchestrator') loadOrchestrator();
+    else if (tab === 'security') loadAccountSecurity();
     else loadEngineStatus();
-  }, [tab, loadProviders, loadDecisionModels, loadVectorDb, loadOrchestrator, loadEngineStatus]);
+  }, [tab, loadProviders, loadDecisionModels, loadVectorDb, loadOrchestrator, loadAccountSecurity, loadEngineStatus]);
 
   useEffect(() => {
     const q = new URLSearchParams(location.search).get('tab');
@@ -480,6 +572,92 @@ export default function Settings() {
     }
   };
 
+  const handleChangeOwnPassword = async (e) => {
+    e.preventDefault();
+    setPwError('');
+    setPwSuccess('');
+    if (!currentPassword) {
+      setPwError('Enter your current password.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPwError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('New password and confirmation do not match.');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPwError('New password must be different from your current password.');
+      return;
+    }
+    setPwSaving(true);
+    try {
+      const res = await changePassword({ currentPassword, newPassword });
+      const freshToken = res.data?.data?.token;
+      if (freshToken) setToken(freshToken);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwSuccess('Your password has been updated. Your active session remains signed in.');
+      toast.success('Password updated successfully');
+    } catch (err) {
+      const msg = err.message || 'Failed to update password';
+      setPwError(msg);
+      toast.error(msg);
+    } finally {
+      setPwSaving(false);
+    }
+  };
+
+  const handleAdminResetPassword = async (e) => {
+    e.preventDefault();
+    setAdminPwError('');
+    setAdminPwSuccess('');
+    if (!adminTargetUser) {
+      setAdminPwError('Select a user account to reset.');
+      return;
+    }
+    if (adminNewPw.length < 8) {
+      setAdminPwError('New password must be at least 8 characters long.');
+      return;
+    }
+    if (adminNewPw !== adminConfirmPw) {
+      setAdminPwError('New password and confirmation do not match.');
+      return;
+    }
+    setAdminPwSaving(true);
+    try {
+      const res = await adminResetUserPassword({ username: adminTargetUser, newPassword: adminNewPw });
+      const msg = res.data?.data?.message || `Password reset for '${adminTargetUser}'.`;
+      setAdminNewPw('');
+      setAdminConfirmPw('');
+      setAdminPwSuccess(msg);
+      toast.success(msg);
+      loadAccountSecurity();
+    } catch (err) {
+      const msg = err.message || 'Failed to reset user password';
+      setAdminPwError(msg);
+      toast.error(msg);
+    } finally {
+      setAdminPwSaving(false);
+    }
+  };
+
+  const copyPasswordText = async (value) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success('Password copied to clipboard');
+    } catch {
+      toast.error('Clipboard copy unavailable in this browser context');
+    }
+  };
+
+  const ownStrength = useMemo(() => passwordStrength(newPassword), [newPassword]);
+  const adminStrength = useMemo(() => passwordStrength(adminNewPw), [adminNewPw]);
+
   const filteredKbDocs = useMemo(() => (
     kbDocs.filter((d) => !kbFilterColl || d.collection === kbFilterColl)
   ), [kbDocs, kbFilterColl]);
@@ -524,6 +702,13 @@ export default function Settings() {
               onClick={() => switchTab('system')}
             >
               <FiServer /> System &amp; Engine
+            </button>
+            <button
+              type="button"
+              className={`scan-tab-btn${tab === 'security' ? ' active' : ''}`}
+              onClick={() => switchTab('security')}
+            >
+              <FiLock /> Account &amp; Security
             </button>
           </div>
           {tab === 'providers' && (
@@ -1222,6 +1407,296 @@ export default function Settings() {
             </div>
           ) : null}
         </>
+      )}
+
+      {/* ──────────────── TAB 6: ACCOUNT & SECURITY ──────────────── */}
+      {tab === 'security' && (
+        securityLoading && !accountUser ? (
+          <div className="card"><div className="empty-inline">Loading account security settings…</div></div>
+        ) : (
+          <>
+            {accountUser && (
+              <div className="card mb-2">
+                <div className="card-header">
+                  <span><FiShield /> Signed-In Account</span>
+                  <span className={`badge ${accountUser.role === 'admin' ? 'badge-cyan' : 'badge-info'}`}>
+                    {accountUser.role}
+                  </span>
+                </div>
+                <div className="card-body">
+                  <dl className="kv">
+                    <dt>Username</dt><dd className="mono">{accountUser.username}</dd>
+                    <dt>Email</dt><dd>{accountUser.email || '—'}</dd>
+                    <dt>Role</dt><dd>{accountUser.role}</dd>
+                    <dt>Organization</dt><dd className="mono small">{accountUser.organizationId}</dd>
+                  </dl>
+                </div>
+              </div>
+            )}
+
+            <div className="grid-2 card-grid">
+              {/* Self-Service Password Reset */}
+              <div className="card">
+                <div className="card-header">
+                  <span><FiLock /> Reset / Change Your Password</span>
+                  {ownStrength.label && <span className={`badge ${ownStrength.badge}`}>{ownStrength.label}</span>}
+                </div>
+                <div className="card-body">
+                  <p className="muted small mb-2">
+                    Update the password for your signed-in account. Minimum 8 characters; avoid default or placeholder words.
+                  </p>
+                  <form onSubmit={handleChangeOwnPassword}>
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="settings-current-password">Current Password *</label>
+                      <div className="row" style={{ gap: 6 }}>
+                        <input
+                          id="settings-current-password"
+                          type={showCurrentPw ? 'text' : 'password'}
+                          className="form-input"
+                          style={{ flex: 1 }}
+                          autoComplete="current-password"
+                          value={currentPassword}
+                          onChange={(e) => { setCurrentPassword(e.target.value); setPwError(''); setPwSuccess(''); }}
+                          placeholder="Enter current password"
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          title={showCurrentPw ? 'Hide password' : 'Show password'}
+                          onClick={() => setShowCurrentPw((v) => !v)}
+                        >
+                          {showCurrentPw ? <FiEyeOff /> : <FiEye />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="form-group">
+                      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                        <label className="form-label" htmlFor="settings-new-password" style={{ marginBottom: 0 }}>
+                          New Password *
+                        </label>
+                        <div className="row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={() => {
+                              const gen = generateStrongPassword(20);
+                              setNewPassword(gen);
+                              setConfirmPassword(gen);
+                              setShowNewPw(true);
+                              setPwError('');
+                              setPwSuccess('');
+                            }}
+                          >
+                            <FiKey /> Generate Strong
+                          </button>
+                          {newPassword && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => copyPasswordText(newPassword)}
+                            >
+                              <FiCopy /> Copy
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="row" style={{ gap: 6 }}>
+                        <input
+                          id="settings-new-password"
+                          type={showNewPw ? 'text' : 'password'}
+                          className="form-input form-input-mono"
+                          style={{ flex: 1 }}
+                          autoComplete="new-password"
+                          value={newPassword}
+                          onChange={(e) => { setNewPassword(e.target.value); setPwError(''); setPwSuccess(''); }}
+                          placeholder="Minimum 8 characters"
+                          minLength={8}
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          title={showNewPw ? 'Hide password' : 'Show password'}
+                          onClick={() => setShowNewPw((v) => !v)}
+                        >
+                          {showNewPw ? <FiEyeOff /> : <FiEye />}
+                        </button>
+                      </div>
+                      {newPassword && (
+                        <div className="small muted mt-1">
+                          {ownStrength.checks.length ? '✓' : '○'} 8+ chars ·{' '}
+                          {ownStrength.checks.upper && ownStrength.checks.lower ? '✓' : '○'} upper &amp; lower ·{' '}
+                          {ownStrength.checks.digit ? '✓' : '○'} number ·{' '}
+                          {ownStrength.checks.symbol ? '✓' : '○'} symbol
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="settings-confirm-password">Confirm New Password *</label>
+                      <input
+                        id="settings-confirm-password"
+                        type={showNewPw ? 'text' : 'password'}
+                        className="form-input form-input-mono"
+                        autoComplete="new-password"
+                        value={confirmPassword}
+                        onChange={(e) => { setConfirmPassword(e.target.value); setPwError(''); setPwSuccess(''); }}
+                        placeholder="Re-enter new password"
+                        minLength={8}
+                        required
+                      />
+                      {confirmPassword && newPassword !== confirmPassword && (
+                        <div className="small" style={{ color: 'var(--accent-danger, #ef4444)', marginTop: 4 }}>
+                          Passwords do not match.
+                        </div>
+                      )}
+                    </div>
+
+                    {pwError && <div className="callout warn small mb-2">{pwError}</div>}
+                    {pwSuccess && (
+                      <div className="callout ok small mb-2">
+                        <FiCheckCircle style={{ marginRight: 6 }} />{pwSuccess}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      disabled={pwSaving || !currentPassword || !newPassword || !confirmPassword}
+                    >
+                      <FiSave /> {pwSaving ? 'Updating…' : 'Update Password'}
+                    </button>
+                  </form>
+                </div>
+              </div>
+
+              {/* Admin: Reset Organization User Password */}
+              {accountUser?.role === 'admin' && (
+                <div className="card">
+                  <div className="card-header">
+                    <span><FiUsers /> Admin: Reset User Password</span>
+                    {adminStrength.label && <span className={`badge ${adminStrength.badge}`}>{adminStrength.label}</span>}
+                  </div>
+                  <div className="card-body">
+                    <p className="muted small mb-2">
+                      Administrators can reset the password of any user account in organization{' '}
+                      <span className="mono">{accountUser.organizationId}</span>.
+                    </p>
+                    <form onSubmit={handleAdminResetPassword}>
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="settings-admin-user">User Account *</label>
+                        <Select
+                          id="settings-admin-user"
+                          value={adminTargetUser}
+                          onChange={(e) => { setAdminTargetUser(e.target.value); setAdminPwError(''); setAdminPwSuccess(''); }}
+                        >
+                          <option value="">Select user…</option>
+                          {orgUsers.map((u) => (
+                            <option key={u.username} value={u.username}>
+                              {u.username} ({u.role}{u.email ? ` · ${u.email}` : ''}{u.isActive === false ? ' · inactive' : ''})
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+
+                      <div className="form-group">
+                        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                          <label className="form-label" htmlFor="settings-admin-new-pw" style={{ marginBottom: 0 }}>
+                            New Password *
+                          </label>
+                          <div className="row" style={{ gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-xs"
+                              onClick={() => {
+                                const gen = generateStrongPassword(20);
+                                setAdminNewPw(gen);
+                                setAdminConfirmPw(gen);
+                                setShowAdminPw(true);
+                                setAdminPwError('');
+                                setAdminPwSuccess('');
+                              }}
+                            >
+                              <FiKey /> Generate Strong
+                            </button>
+                            {adminNewPw && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-xs"
+                                onClick={() => copyPasswordText(adminNewPw)}
+                              >
+                                <FiCopy /> Copy
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="row" style={{ gap: 6 }}>
+                          <input
+                            id="settings-admin-new-pw"
+                            type={showAdminPw ? 'text' : 'password'}
+                            className="form-input form-input-mono"
+                            style={{ flex: 1 }}
+                            autoComplete="new-password"
+                            value={adminNewPw}
+                            onChange={(e) => { setAdminNewPw(e.target.value); setAdminPwError(''); setAdminPwSuccess(''); }}
+                            placeholder="Minimum 8 characters"
+                            minLength={8}
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            title={showAdminPw ? 'Hide password' : 'Show password'}
+                            onClick={() => setShowAdminPw((v) => !v)}
+                          >
+                            {showAdminPw ? <FiEyeOff /> : <FiEye />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="form-group">
+                        <label className="form-label" htmlFor="settings-admin-confirm-pw">Confirm New Password *</label>
+                        <input
+                          id="settings-admin-confirm-pw"
+                          type={showAdminPw ? 'text' : 'password'}
+                          className="form-input form-input-mono"
+                          autoComplete="new-password"
+                          value={adminConfirmPw}
+                          onChange={(e) => { setAdminConfirmPw(e.target.value); setAdminPwError(''); setAdminPwSuccess(''); }}
+                          placeholder="Re-enter new password"
+                          minLength={8}
+                          required
+                        />
+                        {adminConfirmPw && adminNewPw !== adminConfirmPw && (
+                          <div className="small" style={{ color: 'var(--accent-danger, #ef4444)', marginTop: 4 }}>
+                            Passwords do not match.
+                          </div>
+                        )}
+                      </div>
+
+                      {adminPwError && <div className="callout warn small mb-2">{adminPwError}</div>}
+                      {adminPwSuccess && (
+                        <div className="callout ok small mb-2">
+                          <FiCheckCircle style={{ marginRight: 6 }} />{adminPwSuccess}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="btn btn-primary btn-sm"
+                        disabled={adminPwSaving || !adminTargetUser || !adminNewPw || !adminConfirmPw}
+                      >
+                        <FiKey /> {adminPwSaving ? 'Resetting…' : 'Reset User Password'}
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        )
       )}
     </div>
   );

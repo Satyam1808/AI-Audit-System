@@ -14,17 +14,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir \
-    numpy>=1.26.4,<2.2 \
-    scipy>=1.13.0 \
-    pandas>=2.2.2 \
-    scikit-learn>=1.5.2 \
-    onnxruntime>=1.19.2 \
-    httpx>=0.27.0 \
-    adversarial-robustness-toolbox==1.18.2 \
-    foolbox==3.3.4 \
-    fairlearn==0.11.0 \
-    evidently==0.4.38
+RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir \
+    "numpy==1.26.4" \
+    "scipy>=1.11.4,<1.14" \
+    "pandas>=2.2.2,<2.3" \
+    "scikit-learn>=1.5.2,<1.6" \
+    "onnxruntime>=1.19.2" \
+    "httpx>=0.27.0" \
+    "adversarial-robustness-toolbox==1.18.2" \
+    "foolbox==3.3.4" \
+    "fairlearn==0.11.0" \
+    "evidently==0.4.38"
 
 COPY run_ml_audit.py /app/run_ml_audit.py
 
